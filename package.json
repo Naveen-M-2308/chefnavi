@@ -1,0 +1,15 @@
+{
+  "name": "chefnavi-fullstack",
+  "version": "1.0.0",
+  "private": true,
+  "description": "CHEFNAVI Food E-Commerce (React + Node/Express + MongoDB)",
+  "scripts": {
+    "dev": "concurrently -n API,WEB -c yellow,cyan \"npm --prefix backend run dev\" \"npm --prefix frontend run dev\"",
+    "build": "npm --prefix frontend run build",
+    "start": "npm --prefix backend start",
+    "install:all": "npm install && npm --prefix backend install && npm --prefix frontend install"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}

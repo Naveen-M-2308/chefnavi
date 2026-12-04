@@ -49,15 +49,28 @@ app.use((err, _req, res, _next) => {
   res.status(500).json({ message: 'Internal server error.' });
 });
 
-async function startServer() {
-  await connectDB();
-  await seedDatabase();
-  app.listen(PORT, () => {
-    console.log(`[CHEFNAVI API] Listening on http://localhost:${PORT}`);
-  });
+let readyPromise = null;
+function ensureReady() {
+  if (!readyPromise) {
+    readyPromise = (async () => {
+      await connectDB();
+      await seedDatabase();
+    })();
+  }
+  return readyPromise;
 }
 
-startServer().catch((err) => {
-  console.error('[CHEFNAVI API] Failed to start:', err);
-  process.exit(1);
-});
+if (require.main === module) {
+  ensureReady()
+    .then(() => {
+      app.listen(PORT, () => {
+        console.log(`[CHEFNAVI API] Listening on http://localhost:${PORT}`);
+      });
+    })
+    .catch((err) => {
+      console.error('[CHEFNAVI API] Failed to start:', err);
+      process.exit(1);
+    });
+}
+
+module.exports = { app, ensureReady };
