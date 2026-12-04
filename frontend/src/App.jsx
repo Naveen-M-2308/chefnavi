@@ -91,7 +91,7 @@ export default function App() {
     };
   }, [category, search, vegOnly, spicyOnly, sort]);
 
-  const cartMap = useMemo(() => {
+  const cartMap = useMemo(() =>  {
     const map = new Map();
     cart.forEach((item) => map.set(item._id, item.quantity));
     return map;
