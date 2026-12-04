@@ -1,0 +1,190 @@
+import { useEffect, useRef, useState } from 'react';
+import { api } from '../api';
+
+const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
+
+export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
+  const [mode, setMode] = useState('login');
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [phone, setPhone] = useState('');
+  const [address, setAddress] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+  const googleBtnRef = useRef(null);
+
+  useEffect(() => {
+    if (!isOpen || !GOOGLE_CLIENT_ID || !googleBtnRef.current) return;
+
+    function initGoogle() {
+      if (!window.google?.accounts?.id || !googleBtnRef.current) return;
+      googleBtnRef.current.innerHTML = '';
+      window.google.accounts.id.initialize({
+        client_id: GOOGLE_CLIENT_ID,
+        callback: async (response) => {
+          if (!response?.credential) return;
+          setError('');
+          setLoading(true);
+          try {
+            const data = await api.googleLogin(response.credential);
+            localStorage.setItem('chefnavi_token', data.token);
+            onAuthSuccess(data.user);
+            onClose();
+          } catch (err) {
+            setError(err.message);
+          } finally {
+            setLoading(false);
+          }
+        },
+      });
+      window.google.accounts.id.renderButton(googleBtnRef.current, {
+        theme: 'outline',
+        size: 'large',
+        width: '100%',
+        text: 'continue_with',
+        shape: 'pill',
+      });
+    }
+
+    if (window.google?.accounts?.id) {
+      initGoogle();
+    } else {
+      const timer = setInterval(() => {
+        if (window.google?.accounts?.id) {
+          clearInterval(timer);
+          initGoogle();
+        }
+      }, 200);
+      return () => clearInterval(timer);
+    }
+  }, [isOpen, onAuthSuccess, onClose]);
+
+  if (!isOpen) return null;
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const data =
+        mode === 'login'
+          ? await api.login({ email, password })
+          : await api.register({ name, email, password, phone, address });
+      localStorage.setItem('chefnavi_token', data.token);
+      onAuthSuccess(data.user);
+      onClose();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div className="overlay center" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-header">
+          <h3 style={{ margin: 0 }}>
+            {mode === 'login' ? 'Sign in to CHEFNAVI' : 'Create CHEFNAVI Account'}
+          </h3>
+          <button className="close-btn" onClick={onClose}>
+            ×
+          </button>
+        </div>
+
+        {error && <div className="error-banner">{error}</div>}
+
+        <div style={{ marginBottom: 16 }}>
+          <div ref={googleBtnRef} style={{ display: 'flex', justifyContent: 'center' }} />
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            margin: '12px 0 16px',
+            color: 'var(--ink-muted)',
+            fontSize: 12,
+          }}
+        >
+          <span style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+          <span>OR</span>
+          <span style={{ flex: 1, height: 1, background: 'var(--border)' }} />
+        </div>
+
+        <form onSubmit={handleSubmit}>
+          {mode === 'register' && (
+            <div className="form-group">
+              <label>Full Name</label>
+              <input required value={name} onChange={(e) => setName(e.target.value)} />
+            </div>
+          )}
+
+          <div className="form-group">
+            <label>Email</label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </div>
+
+          <div className="form-group">
+            <label>Password</label>
+            <input
+              type="password"
+              required
+              minLength={8}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </div>
+
+          {mode === 'register' && (
+            <>
+              <div className="form-group">
+                <label>Phone</label>
+                <input value={phone} onChange={(e) => setPhone(e.target.value)} />
+              </div>
+              <div className="form-group">
+                <label>Default Address</label>
+                <input value={address} onChange={(e) => setAddress(e.target.value)} />
+              </div>
+            </>
+          )}
+
+          <button
+            type="submit"
+            className="btn btn-primary"
+            style={{ width: '100%', justifyContent: 'center' }}
+            disabled={loading}
+          >
+            {loading ? 'Please wait...' : mode === 'login' ? 'Sign In' : 'Create Account'}
+          </button>
+        </form>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14, fontSize: 13 }}>
+          <button
+            type="button"
+            style={{
+              background: 'none',
+              border: 'none',
+              color: 'var(--accent)',
+              cursor: 'pointer',
+              fontWeight: 600,
+            }}
+            onClick={() => {
+              setMode(mode === 'login' ? 'register' : 'login');
+              setError('');
+            }}
+          >
+            {mode === 'login' ? 'Need an account? Register' : 'Already have an account? Sign in'}
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
