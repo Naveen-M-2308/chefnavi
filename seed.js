@@ -324,6 +324,7 @@ async function seedDatabase({ closeAfter = false } = {}) {
 
   if ((await Coupon.countDocuments()) === 0) {
     await Coupon.insertMany([
+      { code: 'CHEF20', description: '20% off on gourmet orders above ₹299', discountPercent: 20, minOrderAmount: 299, maxDiscount: 500, isActive: true },
       { code: 'CHEF10', description: '10% off on all gourmet orders', discountPercent: 10, minOrderAmount: 199, maxDiscount: 300, isActive: true },
       { code: 'NAVI15', description: '15% off on orders above ₹499', discountPercent: 15, minOrderAmount: 499, maxDiscount: 500, isActive: true },
     ]);

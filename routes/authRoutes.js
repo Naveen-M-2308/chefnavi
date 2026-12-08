@@ -22,7 +22,8 @@ router.post('/register', async (req, res) => {
       return res.status(409).json({ message: 'An account with this email already exists.' });
     }
 
-    const passwordHash = await bcrypt.hash(password, 10);
+    const salt = await bcrypt.genSalt(12);
+    const passwordHash = await bcrypt.hash(password, salt);
     const user = await User.create({
       name: name.trim(),
       email: email.toLowerCase().trim(),
@@ -105,6 +106,48 @@ router.post('/google', async (req, res) => {
 
 router.get('/me', requireAuth, (req, res) => {
   res.json({ user: req.user.toSafeJSON() });
+});
+
+router.post('/truecaller', async (req, res) => {
+  try {
+    const { accessToken, endpoint, role = 'customer' } = req.body;
+    if (!accessToken || !endpoint) {
+      return res.status(400).json({ message: 'Truecaller accessToken and endpoint are required.' });
+    }
+
+    const tcRes = await fetch(endpoint, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    const profile = await tcRes.json().catch(() => ({}));
+    const rawPhone = profile?.phoneNumbers?.[0] || profile?.phoneNumber;
+    if (!tcRes.ok || !rawPhone) {
+      return res.status(401).json({ message: 'Unable to verify Truecaller profile.' });
+    }
+
+    const cleanPhone = String(rawPhone).startsWith('+') ? String(rawPhone) : `+${rawPhone}`;
+    const fullName =
+      [profile?.name?.first, profile?.name?.last].filter(Boolean).join(' ') || 'Truecaller User';
+
+    let user = await User.findOne({ phone: cleanPhone, role });
+    if (!user) {
+      const safeEmail = `${role}.${cleanPhone.replace(/\D/g, '')}@truecaller.chefnavi.com`;
+      user = await User.create({
+        name: fullName,
+        email: safeEmail,
+        phone: cleanPhone,
+        role,
+      });
+    }
+
+    if (user.isActive === false) {
+      return res.status(403).json({ message: 'This account has been suspended.' });
+    }
+
+    const token = signToken(user);
+    res.json({ token, user: user.toSafeJSON() });
+  } catch (err) {
+    res.status(500).json({ message: 'Truecaller authentication failed.', error: err.message });
+  }
 });
 
 module.exports = router;

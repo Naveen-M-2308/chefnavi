@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { FaShoppingCart } from 'react-icons/fa';
 
 export const NAV_ITEMS = [
   { id: 'home', label: 'Home' },
@@ -25,17 +26,7 @@ export const NAV_ITEMS = [
       { label: 'Top Rated (4.8★+)', action: { sort: 'rating', category: 'All' } },
     ],
   },
-  {
-    id: 'catering',
-    label: 'Catering',
-    children: [
-      { label: 'Corporate Lunch Boxes', action: { scrollTo: 'site-footer' } },
-      { label: 'Private Chef Events', action: { scrollTo: 'site-footer' } },
-      { label: 'Party Platters', action: { scrollTo: 'site-footer' } },
-    ],
-  },
   { id: 'offers', label: 'Offers' },
-  { id: 'track', label: 'Track Order' },
   { id: 'contact', label: 'Contact' },
 ];
 
@@ -48,9 +39,28 @@ export default function Navbar({
   onOpenAuth,
   onLogout,
   onNavAction,
-  onOpenAdmin,
+  theme,
+  onToggleTheme,
+  onOpenPartner,
+  onOpenRoleDashboard,
+  onOpenProfile,
 }) {
   const [openDropdown, setOpenDropdown] = useState(null);
+  const closeTimerRef = useRef(null);
+
+  function handleMouseEnter(id) {
+    if (closeTimerRef.current) {
+      clearTimeout(closeTimerRef.current);
+      closeTimerRef.current = null;
+    }
+    setOpenDropdown(id);
+  }
+
+  function handleMouseLeave() {
+    closeTimerRef.current = setTimeout(() => {
+      setOpenDropdown(null);
+    }, 1000);
+  }
 
   function handleItemClick(item) {
     if (item.children) {
@@ -70,7 +80,11 @@ export default function Navbar({
     <header className="navbar">
       <div className="nav-inner">
         <div className="brand" onClick={() => onNavAction('home')}>
-          <div className="brand-mark">C</div>
+          <img
+            src="/chefnavi-logo.jpg"
+            alt=""
+            style={{ width: 40, height: 40, borderRadius: 12, objectFit: 'cover' }}
+          />
           <div className="brand-text">
             <span className="brand-title">CHEFNAVI</span>
             <span className="brand-sub">Gourmet Kitchen</span>
@@ -82,8 +96,8 @@ export default function Navbar({
             <div
               key={item.id}
               className={`nav-item ${openDropdown === item.id ? 'open' : ''}`}
-              onMouseEnter={() => item.children && setOpenDropdown(item.id)}
-              onMouseLeave={() => item.children && setOpenDropdown(null)}
+              onMouseEnter={() => item.children && handleMouseEnter(item.id)}
+              onMouseLeave={() => item.children && handleMouseLeave()}
             >
               <button
                 type="button"
@@ -125,14 +139,28 @@ export default function Navbar({
         </div>
 
         <div className="nav-actions">
-          {user?.role === 'admin' && (
-            <button className="btn btn-ghost" onClick={onOpenAdmin} style={{ borderColor: 'var(--accent)', color: 'var(--accent-dark)' }}>
-              Admin
+          <button
+            className="btn btn-ghost"
+            onClick={onToggleTheme}
+            title="Toggle Light / Dark Mode"
+            style={{ padding: '8px 12px' }}
+          >
+            {theme === 'dark' ? '☀️' : '🌙'}
+          </button>
+
+          {user && (user.role === 'restaurant' || user.role === 'delivery') ? (
+            <button className="btn btn-ghost" onClick={onOpenRoleDashboard}>
+              {user.role === 'restaurant' ? '🏪 Kitchen' : '🛵 Rider'}
+            </button>
+          ) : (
+            <button className="btn btn-ghost" onClick={onOpenPartner}>
+              Partners
             </button>
           )}
+
           {user ? (
-            <button className="btn btn-ghost" onClick={onLogout} title="Sign out">
-              {user.name.split(' ')[0]} · Sign out
+            <button className="btn btn-ghost" onClick={onOpenProfile} title="My Profile">
+              👤 {user.name.split(' ')[0]}
             </button>
           ) : (
             <button className="btn btn-ghost" onClick={onOpenAuth}>
@@ -140,10 +168,12 @@ export default function Navbar({
             </button>
           )}
 
-          <button className="btn btn-primary" onClick={onOpenCart}>
-            Cart
-            <span className="cart-badge">{cartCount}</span>
-          </button>
+          {user && (
+            <button className="btn btn-primary" onClick={onOpenCart} aria-label="Cart" title="Cart">
+              <FaShoppingCart size={16} />
+              <span className="cart-badge">{cartCount}</span>
+            </button>
+          )}
         </div>
       </div>
     </header>

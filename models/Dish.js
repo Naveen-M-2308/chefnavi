@@ -22,6 +22,7 @@ const dishSchema = new mongoose.Schema(
     image: { type: String, required: true },
     tags: [{ type: String }],
     inStock: { type: Boolean, default: true },
+    restaurant: { type: mongoose.Schema.Types.ObjectId, ref: 'Restaurant', default: null },
   },
   { timestamps: true }
 );

@@ -40,13 +40,32 @@ const orderSchema = new mongoose.Schema(
       default: 'Paid',
     },
     deliveryPartner: {
+      partnerId: { type: mongoose.Schema.Types.ObjectId, ref: 'DeliveryPartner', default: null },
       name: { type: String, default: '' },
       phone: { type: String, default: '' },
+    },
+    restaurant: { type: mongoose.Schema.Types.ObjectId, ref: 'Restaurant', default: null },
+    deliveryStatus: {
+      type: String,
+      enum: [
+        'Pending Assignment',
+        'Order Accepted',
+        'Reached Restaurant',
+        'Order Picked Up',
+        'On the Way',
+        'Delivered',
+        'Rejected',
+      ],
+      default: 'Pending Assignment',
     },
     status: {
       type: String,
       enum: ['Placed', 'Preparing', 'Out for Delivery', 'Delivered', 'Cancelled'],
       default: 'Placed',
+    },
+    deliveryOtp: {
+      type: String,
+      default: '',
     },
   },
   { timestamps: true }

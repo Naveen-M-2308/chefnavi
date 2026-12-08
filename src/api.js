@@ -1,35 +1,31 @@
-const API_BASE = '/api';
+import axios from 'axios';
 
-function getAuthHeaders() {
+const http = axios.create({
+  baseURL: '/api',
+  headers: { 'Content-Type': 'application/json' },
+});
+
+http.interceptors.request.use((config) => {
   const token = localStorage.getItem('chefnavi_token');
-  return token ? { Authorization: `Bearer ${token}` } : {};
-}
-
-async function request(path, options = {}) {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: {
-      'Content-Type': 'application/json',
-      ...getAuthHeaders(),
-      ...(options.headers || {}),
-    },
-    ...options,
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    throw new Error(data.message || `Request failed (${res.status})`);
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
   }
-  return data;
+  return config;
+});
+
+async function request(method, url, data, params) {
+  try {
+    const res = await http.request({ method, url, data, params });
+    return res.data;
+  } catch (err) {
+    const msg = err.response?.data?.message || err.message || 'Request failed';
+    throw new Error(msg);
+  }
 }
 
 async function downloadFile(path, filename) {
-  const res = await fetch(`${API_BASE}${path}`, {
-    headers: { ...getAuthHeaders() },
-  });
-  if (!res.ok) {
-    throw new Error(`Export failed (${res.status})`);
-  }
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
+  const res = await http.get(path, { responseType: 'blob' });
+  const url = URL.createObjectURL(res.data);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
@@ -40,63 +36,78 @@ async function downloadFile(path, filename) {
 }
 
 export const api = {
-  getDishes: (params = {}) => {
-    const qs = new URLSearchParams();
-    Object.entries(params).forEach(([k, v]) => {
-      if (v !== undefined && v !== null && v !== '' && v !== false) {
-        qs.set(k, String(v));
-      }
-    });
-    const query = qs.toString();
-    return request(`/dishes${query ? `?${query}` : ''}`);
-  },
-  login: (payload) => request('/auth/login', { method: 'POST', body: JSON.stringify(payload) }),
-  register: (payload) => request('/auth/register', { method: 'POST', body: JSON.stringify(payload) }),
-  googleLogin: (credential) =>
-    request('/auth/google', { method: 'POST', body: JSON.stringify({ credential }) }),
-  me: () => request('/auth/me'),
-  placeOrder: (payload) => request('/orders', { method: 'POST', body: JSON.stringify(payload) }),
-  getMyOrders: () => request('/orders/my'),
-  trackOrder: (orderNumber) => request(`/orders/track/${encodeURIComponent(orderNumber)}`),
+  // Public & Auth
+  getDishes: (params = {}) => request('GET', '/dishes', undefined, params),
+  login: (payload) => request('POST', '/auth/login', payload),
+  register: (payload) => request('POST', '/auth/register', payload),
+  googleLogin: (credential) => request('POST', '/auth/google', { credential }),
+  truecallerLogin: (payload) => request('POST', '/auth/truecaller', payload),
+  me: () => request('GET', '/auth/me'),
 
-  // Admin APIs
-  adminDashboard: () => request('/admin/dashboard'),
-  adminDishes: () => request('/admin/dishes'),
-  createDish: (payload) => request('/dishes', { method: 'POST', body: JSON.stringify(payload) }),
-  updateDish: (id, payload) => request(`/dishes/${id}`, { method: 'PUT', body: JSON.stringify(payload) }),
-  deleteDish: (id) => request(`/dishes/${id}`, { method: 'DELETE' }),
+  // OTP Auth
+  sendOtp: (phone, role = 'customer') => request('POST', '/otp/send', { phone, role }),
+  verifyOtp: (payload) => request('POST', '/otp/verify', payload),
 
-  adminOrders: (params = {}) => {
-    const qs = new URLSearchParams(params).toString();
-    return request(`/admin/orders${qs ? `?${qs}` : ''}`);
-  },
-  adminUpdateOrder: (id, payload) =>
-    request(`/admin/orders/${id}`, { method: 'PATCH', body: JSON.stringify(payload) }),
+  // Customer Orders, Addresses & Reviews
+  placeOrder: (payload) => request('POST', '/orders', payload),
+  getMyOrders: () => request('GET', '/orders/my'),
+  trackOrder: (orderNumber) => request('GET', `/orders/track/${encodeURIComponent(orderNumber)}`),
+  cancelMyOrder: (id) => request('PATCH', `/customer/orders/${id}/cancel`),
+  updateProfile: (payload) => request('PUT', '/customer/profile', payload),
+  getAddresses: () => request('GET', '/customer/addresses'),
+  addAddress: (payload) => request('POST', '/customer/addresses', payload),
+  deleteAddress: (id) => request('DELETE', `/customer/addresses/${id}`),
+  submitReview: (payload) => request('POST', '/customer/reviews', payload),
+
+  // Public Restaurants
+  getRestaurants: () => request('GET', '/restaurants'),
+  getRestaurantById: (id) => request('GET', `/restaurants/${id}`),
+
+  // Restaurant Role
+  registerRestaurant: (payload) => request('POST', '/restaurants/register', payload),
+  restaurantDashboard: () => request('GET', '/restaurants/me/dashboard'),
+  restaurantUpdateProfile: (payload) => request('PUT', '/restaurants/me/profile', payload),
+  restaurantDishes: () => request('GET', '/restaurants/me/dishes'),
+  restaurantAddDish: (payload) => request('POST', '/restaurants/me/dishes', payload),
+  restaurantUpdateDish: (id, payload) => request('PUT', `/restaurants/me/dishes/${id}`, payload),
+  restaurantDeleteDish: (id) => request('DELETE', `/restaurants/me/dishes/${id}`),
+  restaurantOrders: () => request('GET', '/restaurants/me/orders'),
+  restaurantUpdateOrder: (id, status) => request('PATCH', `/restaurants/me/orders/${id}`, { status }),
+
+  // Delivery Partner Role
+  registerDelivery: (payload) => request('POST', '/delivery/register', payload),
+  deliveryDashboard: () => request('GET', '/delivery/me/dashboard'),
+  deliveryUpdateProfile: (payload) => request('PUT', '/delivery/me/profile', payload),
+  deliveryUpdateOrder: (id, deliveryStatus, deliveryOtp) =>
+    request('PATCH', `/delivery/me/orders/${id}`, { deliveryStatus, deliveryOtp }),
+
+  // Admin Role
+  adminDashboard: () => request('GET', '/admin/dashboard'),
+  adminDishes: () => request('GET', '/admin/dishes'),
+  createDish: (payload) => request('POST', '/dishes', payload),
+  updateDish: (id, payload) => request('PUT', `/dishes/${id}`, payload),
+  deleteDish: (id) => request('DELETE', `/dishes/${id}`),
+  adminOrders: (params = {}) => request('GET', '/admin/orders', undefined, params),
+  adminUpdateOrder: (id, payload) => request('PATCH', `/admin/orders/${id}`, payload),
   exportOrdersExcel: () => downloadFile('/admin/orders/export/excel', 'chefnavi-orders.xlsx'),
   exportOrdersPdf: () => downloadFile('/admin/orders/export/pdf', 'chefnavi-orders-report.pdf'),
-
-  adminPayments: () => request('/admin/payments'),
-  adminCustomers: () => request('/admin/customers'),
-  adminToggleCustomer: (id, isActive) =>
-    request(`/admin/customers/${id}`, { method: 'PATCH', body: JSON.stringify({ isActive }) }),
-
-  adminRestaurants: () => request('/admin/restaurants'),
-  createRestaurant: (p) => request('/admin/restaurants', { method: 'POST', body: JSON.stringify(p) }),
-  updateRestaurant: (id, p) => request(`/admin/restaurants/${id}`, { method: 'PUT', body: JSON.stringify(p) }),
-  deleteRestaurant: (id) => request(`/admin/restaurants/${id}`, { method: 'DELETE' }),
-
-  adminCategories: () => request('/admin/categories'),
-  createCategory: (p) => request('/admin/categories', { method: 'POST', body: JSON.stringify(p) }),
-  updateCategory: (id, p) => request(`/admin/categories/${id}`, { method: 'PUT', body: JSON.stringify(p) }),
-  deleteCategory: (id) => request(`/admin/categories/${id}`, { method: 'DELETE' }),
-
-  adminRiders: () => request('/admin/delivery-partners'),
-  createRider: (p) => request('/admin/delivery-partners', { method: 'POST', body: JSON.stringify(p) }),
-  updateRider: (id, p) => request(`/admin/delivery-partners/${id}`, { method: 'PUT', body: JSON.stringify(p) }),
-  deleteRider: (id) => request(`/admin/delivery-partners/${id}`, { method: 'DELETE' }),
-
-  adminCoupons: () => request('/admin/coupons'),
-  createCoupon: (p) => request('/admin/coupons', { method: 'POST', body: JSON.stringify(p) }),
-  updateCoupon: (id, p) => request(`/admin/coupons/${id}`, { method: 'PUT', body: JSON.stringify(p) }),
-  deleteCoupon: (id) => request(`/admin/coupons/${id}`, { method: 'DELETE' }),
+  adminPayments: () => request('GET', '/admin/payments'),
+  adminCustomers: () => request('GET', '/admin/customers'),
+  adminToggleCustomer: (id, isActive) => request('PATCH', `/admin/customers/${id}`, { isActive }),
+  adminRestaurants: () => request('GET', '/admin/restaurants'),
+  createRestaurant: (p) => request('POST', '/admin/restaurants', p),
+  updateRestaurant: (id, p) => request('PUT', `/admin/restaurants/${id}`, p),
+  deleteRestaurant: (id) => request('DELETE', `/admin/restaurants/${id}`),
+  adminCategories: () => request('GET', '/admin/categories'),
+  createCategory: (p) => request('POST', '/admin/categories', p),
+  updateCategory: (id, p) => request('PUT', `/admin/categories/${id}`, p),
+  deleteCategory: (id) => request('DELETE', `/admin/categories/${id}`),
+  adminRiders: () => request('GET', '/admin/delivery-partners'),
+  createRider: (p) => request('POST', '/admin/delivery-partners', p),
+  updateRider: (id, p) => request('PUT', `/admin/delivery-partners/${id}`, p),
+  deleteRider: (id) => request('DELETE', `/admin/delivery-partners/${id}`),
+  adminCoupons: () => request('GET', '/admin/coupons'),
+  createCoupon: (p) => request('POST', '/admin/coupons', p),
+  updateCoupon: (id, p) => request('PUT', `/admin/coupons/${id}`, p),
+  deleteCoupon: (id) => request('DELETE', `/admin/coupons/${id}`),
 };

@@ -1,3 +1,5 @@
+@import "tailwindcss";
+
 :root {
   --bg: #faf7f2;
   --surface: #ffffff;
@@ -14,6 +16,18 @@
   --shadow-sm: 0 2px 10px rgba(22, 22, 26, 0.05);
   --shadow-md: 0 12px 30px rgba(22, 22, 26, 0.09);
   --radius: 16px;
+}
+
+html.dark {
+  --bg: #111115;
+  --surface: #1b1b22;
+  --surface-alt: #24242e;
+  --ink: #f4f4f6;
+  --ink-muted: #a1a1aa;
+  --accent-soft: rgba(232, 93, 42, 0.18);
+  --border: #2c2c38;
+  --shadow-sm: 0 2px 10px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 12px 30px rgba(0, 0, 0, 0.5);
 }
 
 * {

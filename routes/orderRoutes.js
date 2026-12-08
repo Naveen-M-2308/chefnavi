@@ -1,4 +1,5 @@
 const express = require('express');
+const crypto = require('crypto');
 const Dish = require('../models/Dish');
 const Order = require('../models/Order');
 const Coupon = require('../models/Coupon');
@@ -6,9 +7,15 @@ const { optionalAuth, requireAuth, requireAdmin } = require('../middleware/auth'
 
 const router = express.Router();
 
-function generateOrderNumber() {
-  const random = Math.floor(100000 + Math.random() * 900000);
-  return `CN-${random}`;
+function generateOrderNumber(seed = 'guest') {
+  const salt = crypto.randomBytes(16).toString('hex');
+  const hash = crypto
+    .createHmac('sha256', salt)
+    .update(`${Date.now()}-${seed}-${Math.random()}`)
+    .digest('hex')
+    .slice(0, 8)
+    .toUpperCase();
+  return `CN-${hash}`;
 }
 
 router.post('/', optionalAuth, async (req, res) => {
@@ -63,7 +70,7 @@ router.post('/', optionalAuth, async (req, res) => {
     const resolvedMethod = ['COD', 'Card', 'UPI'].includes(paymentMethod) ? paymentMethod : 'UPI';
 
     const order = await Order.create({
-      orderNumber: generateOrderNumber(),
+      orderNumber: generateOrderNumber(req.user ? String(req.user._id) : customerInfo.phone),
       user: req.user ? req.user._id : null,
       customerInfo: {
         name: customerInfo.name.trim(),
@@ -82,6 +89,7 @@ router.post('/', optionalAuth, async (req, res) => {
       paymentMethod: resolvedMethod,
       paymentStatus: resolvedMethod === 'COD' ? 'Pending' : 'Paid',
       status: 'Placed',
+      deliveryOtp: String(Math.floor(1000 + Math.random() * 9000)),
     });
 
     res.status(201).json({ order });
@@ -101,7 +109,8 @@ router.get('/my', requireAuth, async (req, res) => {
 
 router.get('/track/:orderNumber', async (req, res) => {
   try {
-    const order = await Order.findOne({ orderNumber: req.params.orderNumber.toUpperCase() });
+    const cleanNum = req.params.orderNumber.trim().replace(/^#/, '').toUpperCase();
+    const order = await Order.findOne({ orderNumber: cleanNum });
     if (!order) {
       return res.status(404).json({ message: 'Order not found.' });
     }

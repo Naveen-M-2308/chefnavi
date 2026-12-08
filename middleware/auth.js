@@ -54,4 +54,13 @@ function requireAdmin(req, res, next) {
   next();
 }
 
-module.exports = { signToken, requireAuth, optionalAuth, requireAdmin };
+function requireRole(...roles) {
+  return (req, res, next) => {
+    if (!req.user || !roles.includes(req.user.role)) {
+      return res.status(403).json({ message: `Access restricted to: ${roles.join(', ')}` });
+    }
+    next();
+  };
+}
+
+module.exports = { signToken, requireAuth, optionalAuth, requireAdmin, requireRole };

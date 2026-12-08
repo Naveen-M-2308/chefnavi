@@ -1,0 +1,98 @@
+import { useState } from 'react';
+import { api } from '../api';
+
+export default function AdminLogin({ onLoginSuccess, onBackToStore }) {
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [loading, setLoading] = useState(false);
+
+  async function handleSubmit(e) {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const data = await api.login({ email: email.trim(), password });
+      if (data.user?.role !== 'admin') {
+        setError('Access denied. Admin privileges are required.');
+        setLoading(false);
+        return;
+      }
+      localStorage.setItem('chefnavi_token', data.token);
+      onLoginSuccess(data.user);
+    } catch (err) {
+      setError(err.message || 'Invalid admin credentials.');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return (
+    <div
+      style={{
+        minHeight: '100vh',
+        display: 'grid',
+        placeItems: 'center',
+        background: 'linear-gradient(135deg, #16161a 0%, #2a1e1a 100%)',
+        padding: 20,
+      }}
+    >
+      <div className="modal" style={{ maxWidth: 420, width: '100%' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 18 }}>
+          <div className="brand-mark">C</div>
+          <div>
+            <h2 style={{ margin: 0, fontSize: 20 }}>CHEFNAVI Admin</h2>
+            <p style={{ margin: 0, fontSize: 12.5, color: 'var(--ink-muted)' }}>
+              Sign in with your administrator credentials
+            </p>
+          </div>
+        </div>
+
+        {error && <div className="error-banner">{error}</div>}
+
+        <form onSubmit={handleSubmit}>
+          <div className="form-group">
+            <label>Admin Email / Username</label>
+            <input
+              type="email"
+              required
+              autoFocus
+              placeholder="admin@chefnavi.com"
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+            />
+          </div>
+
+          <div className="form-group">
+            <label>Password</label>
+            <input
+              type="password"
+              required
+              placeholder="Enter admin password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </div>
+
+          <button
+            type="submit"
+            className="btn btn-primary"
+            style={{ width: '100%', justifyContent: 'center', marginTop: 6 }}
+            disabled={loading}
+          >
+            {loading ? 'Verifying...' : 'Sign In to Admin Panel'}
+          </button>
+        </form>
+
+        <button
+          type="button"
+          className="btn btn-ghost"
+          style={{ width: '100%', justifyContent: 'center', marginTop: 12 }}
+          onClick={onBackToStore}
+        >
+          ← Back to Storefront
+        </button>
+      </div>
+    </div>
+  );
+}

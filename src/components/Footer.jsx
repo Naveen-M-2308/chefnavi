@@ -9,7 +9,11 @@ export default function Footer({ onNavAction }) {
         <div className="footer-grid">
           <div className="footer-brand-col">
             <div className="brand" style={{ color: '#fff', marginBottom: 14 }} onClick={() => onNavAction('home')}>
-              <div className="brand-mark">C</div>
+              <img
+                src="/chefnavi-logo.jpg"
+                alt=""
+                style={{ width: 40, height: 40, borderRadius: 12, objectFit: 'cover' }}
+              />
               <div className="brand-text">
                 <span className="brand-title">CHEFNAVI</span>
                 <span className="brand-sub" style={{ color: 'rgba(255,255,255,0.6)' }}>

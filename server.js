@@ -11,6 +11,10 @@ const authRoutes = require('./routes/authRoutes');
 const dishRoutes = require('./routes/dishRoutes');
 const orderRoutes = require('./routes/orderRoutes');
 const adminRoutes = require('./routes/adminRoutes');
+const otpRoutes = require('./routes/otpRoutes');
+const restaurantRoutes = require('./routes/restaurantRoutes');
+const deliveryRoutes = require('./routes/deliveryRoutes');
+const customerRoutes = require('./routes/customerRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -45,9 +49,13 @@ app.get('/api/health', (_req, res) => {
 });
 
 app.use('/api/auth', authLimiter, authRoutes);
+app.use('/api/otp', authLimiter, otpRoutes);
 app.use('/api/dishes', dishRoutes);
 app.use('/api/orders', orderRoutes);
 app.use('/api/admin', adminRoutes);
+app.use('/api/restaurants', restaurantRoutes);
+app.use('/api/delivery', deliveryRoutes);
+app.use('/api/customer', customerRoutes);
 
 app.use((err, _req, res, _next) => {
   console.error('[CHEFNAVI API Error]', err);

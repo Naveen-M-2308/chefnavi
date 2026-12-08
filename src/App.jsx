@@ -8,6 +8,13 @@ import OrdersModal from './components/OrdersModal';
 import DishModal from './components/DishModal';
 import Footer from './components/Footer';
 import AdminPanel from './components/AdminPanel';
+import AdminLogin from './components/AdminLogin';
+import RestaurantDashboard from './components/RestaurantDashboard';
+import DeliveryDashboard from './components/DeliveryDashboard';
+import PartnerPortalModal from './components/PartnerPortalModal';
+import ProfileModal from './components/ProfileModal';
+import ContactModal from './components/ContactModal';
+import OffersModal from './components/OffersModal';
 
 const CATEGORIES = [
   'All',
@@ -43,9 +50,20 @@ export default function App() {
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [selectedDish, setSelectedDish] = useState(null);
   const [latestOrder, setLatestOrder] = useState(null);
-  const [adminView, setAdminView] = useState(false);
+  const [adminOpen, setAdminOpen] = useState(false);
+  const [partnerOpen, setPartnerOpen] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [contactOpen, setContactOpen] = useState(false);
+  const [offersOpen, setOffersOpen] = useState(false);
+  const [roleView, setRoleView] = useState(null); // 'restaurant' | 'delivery' | null
+  const [theme, setTheme] = useState(() => localStorage.getItem('chefnavi_theme') || 'light');
 
   const [user, setUser] = useState(null);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle('dark', theme === 'dark');
+    localStorage.setItem('chefnavi_theme', theme);
+  }, [theme]);
 
   useEffect(() => {
     localStorage.setItem('chefnavi_cart', JSON.stringify(cart));
@@ -129,7 +147,8 @@ export default function App() {
   function handleLogout() {
     localStorage.removeItem('chefnavi_token');
     setUser(null);
-    setAdminView(false);
+    setAdminOpen(false);
+    setRoleView(null);
   }
 
   function refreshDishes() {
@@ -145,11 +164,29 @@ export default function App() {
       .catch(() => {});
   }
 
-  if (adminView && user?.role === 'admin') {
+  if (adminOpen && user?.role === 'admin') {
     return (
       <AdminPanel
-        onClose={() => setAdminView(false)}
+        onClose={() => setAdminOpen(false)}
         onDataChanged={refreshDishes}
+      />
+    );
+  }
+
+  if (roleView === 'restaurant' && user?.role === 'restaurant') {
+    return (
+      <RestaurantDashboard
+        onClose={() => setRoleView(null)}
+        onLogout={handleLogout}
+      />
+    );
+  }
+
+  if (roleView === 'delivery' && user?.role === 'delivery') {
+    return (
+      <DeliveryDashboard
+        onClose={() => setRoleView(null)}
+        onLogout={handleLogout}
       />
     );
   }
@@ -170,11 +207,11 @@ export default function App() {
       return;
     }
     if (id === 'offers') {
-      setCartOpen(true);
+      setOffersOpen(true);
       return;
     }
     if (id === 'contact' || payload.scrollTo === 'site-footer') {
-      document.getElementById('site-footer')?.scrollIntoView({ behavior: 'smooth' });
+      setContactOpen(true);
       return;
     }
     if (id === 'sub') {
@@ -197,7 +234,11 @@ export default function App() {
         onOpenAuth={() => setAuthOpen(true)}
         onLogout={handleLogout}
         onNavAction={handleNavAction}
-        onOpenAdmin={() => setAdminView(true)}
+        theme={theme}
+        onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
+        onOpenPartner={() => setPartnerOpen(true)}
+        onOpenRoleDashboard={() => setRoleView(user?.role)}
+        onOpenProfile={() => setProfileOpen(true)}
       />
 
       <section className="hero">
@@ -345,7 +386,12 @@ export default function App() {
       <AuthModal
         isOpen={authOpen}
         onClose={() => setAuthOpen(false)}
-        onAuthSuccess={setUser}
+        onAuthSuccess={(loggedInUser) => {
+          setUser(loggedInUser);
+          if (loggedInUser?.role === 'admin') {
+            setAdminOpen(true);
+          }
+        }}
       />
 
       <OrdersModal
@@ -359,6 +405,39 @@ export default function App() {
         dish={selectedDish}
         onClose={() => setSelectedDish(null)}
         onAdd={addToCart}
+      />
+
+      <PartnerPortalModal
+        isOpen={partnerOpen}
+        onClose={() => setPartnerOpen(false)}
+        onAuthSuccess={(loggedInUser) => {
+          setUser(loggedInUser);
+          if (loggedInUser?.role === 'restaurant') setRoleView('restaurant');
+          if (loggedInUser?.role === 'delivery') setRoleView('delivery');
+        }}
+      />
+
+      <ProfileModal
+        isOpen={profileOpen}
+        onClose={() => setProfileOpen(false)}
+        user={user}
+        onUserUpdated={setUser}
+        onOpenOrders={() => setOrdersOpen(true)}
+        onLogout={handleLogout}
+      />
+
+      <ContactModal
+        isOpen={contactOpen}
+        onClose={() => setContactOpen(false)}
+      />
+
+      <OffersModal
+        isOpen={offersOpen}
+        onClose={() => setOffersOpen(false)}
+        onApplyOffer={() => {
+          setOffersOpen(false);
+          setCartOpen(true);
+        }}
       />
 
       <Footer onNavAction={handleNavAction} />

@@ -13,6 +13,15 @@ const deliveryPartnerSchema = new mongoose.Schema(
       default: 'Available',
     },
     completedDeliveries: { type: Number, default: 0 },
+    earnings: { type: Number, default: 0 },
+    profileImage: { type: String, default: '' },
+    bankDetails: {
+      accountHolder: { type: String, default: '' },
+      accountNumber: { type: String, default: '' },
+      ifscCode: { type: String, default: '' },
+      bankName: { type: String, default: '' },
+    },
+    user: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true }
 );
