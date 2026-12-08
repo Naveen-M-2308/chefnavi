@@ -218,12 +218,12 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
 
             <div className="form-group">
               <label>Region & Phone Number (OTP Required)</label>
-              <div style={{ display: 'flex', gap: 8 }}>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <select
                   disabled={phoneVerified}
                   value={regionCode}
                   onChange={(e) => setRegionCode(e.target.value)}
-                  style={{ width: 115, flexShrink: 0 }}
+                  style={{ width: 110, flexShrink: 0 }}
                 >
                   <option value="+91">🇮🇳 +91</option>
                   <option value="+1">🇺🇸 +1</option>
@@ -238,10 +238,11 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
                   placeholder="9876543210"
                   value={phone}
                   onChange={(e) => setPhone(e.target.value)}
+                  style={{ flex: '1 1 160px', minWidth: 0 }}
                 />
                 {!phoneVerified && (
-                  <>
-                    <button type="button" className="btn btn-ghost" onClick={handleSendOtp}>
+                  <div style={{ display: 'flex', gap: 8, flexBasis: '100%', marginTop: 4 }}>
+                    <button type="button" className="btn btn-ghost" style={{ flex: 1, justifyContent: 'center' }} onClick={handleSendOtp}>
                       Send OTP
                     </button>
                     <button
@@ -253,7 +254,7 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
                       style={{
                         borderColor: '#0087FF',
                         color: '#0087FF',
-                        padding: '8px 12px',
+                        padding: '8px 16px',
                         display: 'inline-flex',
                         alignItems: 'center',
                         justifyContent: 'center',
@@ -263,7 +264,7 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
                         <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 13.86c-.36.98-1.76 1.72-2.66 1.82-.74.08-1.66-.18-3.68-.98-2.96-1.18-4.88-4.14-5.02-4.34-.14-.2-1.2-1.6-1.2-3.04 0-1.44.74-2.14 1.02-2.44.28-.3.6-.38.8-.38h.58c.18 0 .44-.06.68.52.26.62.88 2.14.96 2.3.08.16.12.34.02.54-.1.2-.16.32-.3.5-.14.18-.3.4-.42.54-.14.14-.28.3-.12.58.16.28.72 1.18 1.54 1.92 1.06.94 1.94 1.24 2.22 1.38.28.14.44.12.6-.06.16-.18.7-.82.88-1.1.18-.28.38-.24.64-.14.26.1 1.66.78 1.94.92.28.14.48.2.54.32.08.12.08.7-.28 1.68z" />
                       </svg>
                     </button>
-                  </>
+                  </div>
                 )}
               </div>
             </div>
