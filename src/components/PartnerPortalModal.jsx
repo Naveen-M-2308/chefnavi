@@ -54,8 +54,14 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
     import.meta.env.VITE_TRUECALLER_CLIENT_ID || 'g4g0ygyfvenspkjp-jijzwdrxnjyesihcuegi73savu';
 
   function handleTruecallerVerify() {
+    setError('');
     if (!TRUECALLER_KEY) {
       setError('Truecaller Client ID not configured.');
+      return;
+    }
+    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+    if (!isMobile) {
+      setError('Truecaller verification only works on mobile browsers with the Truecaller app installed. Please use "Send OTP" on desktop.');
       return;
     }
     const nonce = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
@@ -71,6 +77,11 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
       `&loginPrefix=continue&loginSuffix=login&ctaPrefix=continuewith` +
       `&ctaColor=%23e85d2a&ctaTextColor=%23ffffff&btnShape=round&skipOption=useanothernum`;
     window.location.href = url;
+    setTimeout(() => {
+      if (!document.hidden) {
+        setError('Truecaller app did not open. Ensure Truecaller is installed on your phone or use "Send OTP".');
+      }
+    }, 1500);
   }
 
   async function handleSendOtp() {
@@ -237,10 +248,20 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
                       type="button"
                       className="btn btn-ghost"
                       onClick={handleTruecallerVerify}
+                      aria-label="Verify with Truecaller"
                       title="Verify with Truecaller (Mobile)"
-                      style={{ borderColor: '#0087FF', color: '#0087FF' }}
+                      style={{
+                        borderColor: '#0087FF',
+                        color: '#0087FF',
+                        padding: '8px 12px',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                      }}
                     >
-                      Truecaller
+                      <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+                        <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 13.86c-.36.98-1.76 1.72-2.66 1.82-.74.08-1.66-.18-3.68-.98-2.96-1.18-4.88-4.14-5.02-4.34-.14-.2-1.2-1.6-1.2-3.04 0-1.44.74-2.14 1.02-2.44.28-.3.6-.38.8-.38h.58c.18 0 .44-.06.68.52.26.62.88 2.14.96 2.3.08.16.12.34.02.54-.1.2-.16.32-.3.5-.14.18-.3.4-.42.54-.14.14-.28.3-.12.58.16.28.72 1.18 1.54 1.92 1.06.94 1.94 1.24 2.22 1.38.28.14.44.12.6-.06.16-.18.7-.82.88-1.1.18-.28.38-.24.64-.14.26.1 1.66.78 1.94.92.28.14.48.2.54.32.08.12.08.7-.28 1.68z" />
+                      </svg>
                     </button>
                   </>
                 )}
