@@ -1,4 +1,5 @@
 const express = require('express');
+const nodemailer = require('nodemailer');
 const OTPVerification = require('../models/OTPVerification');
 const User = require('../models/User');
 const DeliveryPartner = require('../models/DeliveryPartner');
@@ -114,6 +115,92 @@ router.post('/verify', async (req, res) => {
     res.json({ token, user: user.toSafeJSON() });
   } catch (err) {
     res.status(500).json({ message: 'OTP verification failed.', error: err.message });
+  }
+});
+
+// Email OTP: Send
+router.post('/email/send', async (req, res) => {
+  try {
+    const { email, role = 'customer' } = req.body;
+    if (!email || !String(email).includes('@')) {
+      return res.status(400).json({ message: 'Valid email address is required.' });
+    }
+
+    const cleanEmail = String(email).toLowerCase().trim();
+    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
+
+    await OTPVerification.deleteMany({ email: cleanEmail, role });
+    await OTPVerification.create({ email: cleanEmail, otp, role, expiresAt });
+
+    const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS } = process.env;
+    if (SMTP_USER && SMTP_PASS) {
+      const transporter = nodemailer.createTransport({
+        host: SMTP_HOST || 'smtp.gmail.com',
+        port: Number(SMTP_PORT) || 587,
+        secure: false,
+        auth: { user: SMTP_USER, pass: SMTP_PASS },
+      });
+
+      await transporter.sendMail({
+        from: `"CHEFNAVI" <${SMTP_USER}>`,
+        to: cleanEmail,
+        subject: 'Your CHEFNAVI Login OTP',
+        text: `Your CHEFNAVI verification OTP is ${otp}. Valid for 5 minutes.`,
+        html: `<p>Your <strong>CHEFNAVI</strong> verification OTP is:</p><h2>${otp}</h2><p>Valid for 5 minutes.</p>`,
+      });
+
+      return res.json({ message: 'OTP sent to your email address.' });
+    }
+
+    res.status(500).json({
+      message: 'Email SMTP not configured. Add SMTP_USER and SMTP_PASS in .env to send Email OTP.',
+    });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to send Email OTP.', error: err.message });
+  }
+});
+
+// Email OTP: Verify
+router.post('/email/verify', async (req, res) => {
+  try {
+    const { email, otp, role = 'customer', name } = req.body;
+    if (!email || !otp) {
+      return res.status(400).json({ message: 'Email and OTP are required.' });
+    }
+
+    const cleanEmail = String(email).toLowerCase().trim();
+    const record = await OTPVerification.findOne({
+      email: cleanEmail,
+      otp: String(otp).trim(),
+      role,
+      expiresAt: { $gt: new Date() },
+    });
+
+    if (!record) {
+      return res.status(400).json({ message: 'Invalid or expired Email OTP.' });
+    }
+
+    record.verified = true;
+    await record.save();
+
+    let user = await User.findOne({ email: cleanEmail });
+    if (!user) {
+      user = await User.create({
+        name: name?.trim() || cleanEmail.split('@')[0],
+        email: cleanEmail,
+        role,
+      });
+    }
+
+    if (user.isActive === false) {
+      return res.status(403).json({ message: 'This account has been suspended.' });
+    }
+
+    const token = signToken(user);
+    res.json({ token, user: user.toSafeJSON() });
+  } catch (err) {
+    res.status(500).json({ message: 'Email OTP verification failed.', error: err.message });
   }
 });
 

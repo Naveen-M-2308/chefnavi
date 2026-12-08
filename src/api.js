@@ -47,6 +47,8 @@ export const api = {
   // OTP Auth
   sendOtp: (phone, role = 'customer') => request('POST', '/otp/send', { phone, role }),
   verifyOtp: (payload) => request('POST', '/otp/verify', payload),
+  sendEmailOtp: (email, role = 'customer') => request('POST', '/otp/email/send', { email, role }),
+  verifyEmailOtp: (payload) => request('POST', '/otp/email/verify', payload),
 
   // Customer Orders, Addresses & Reviews
   placeOrder: (payload) => request('POST', '/orders', payload),

@@ -7,17 +7,16 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
 
-  // Common login
+  // Common login & email OTP
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-
-  // Phone + OTP (required for Register only)
-  const [regionCode, setRegionCode] = useState('+91');
-  const [phone, setPhone] = useState('');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
-  const [phoneVerified, setPhoneVerified] = useState(false);
+  const [emailVerified, setEmailVerified] = useState(false);
   const [devOtpHint, setDevOtpHint] = useState('');
+
+  // Phone
+  const [phone, setPhone] = useState('');
 
   // Restaurant register
   const [ownerName, setOwnerName] = useState('');
@@ -50,67 +49,35 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
     }
   }
 
-  const TRUECALLER_KEY =
-    import.meta.env.VITE_TRUECALLER_CLIENT_ID || 'g4g0ygyfvenspkjp-jijzwdrxnjyesihcuegi73savu';
-
-  function handleTruecallerVerify() {
-    setError('');
-    if (!TRUECALLER_KEY) {
-      setError('Truecaller Client ID not configured.');
+  async function handleSendEmailOtp() {
+    if (!email.trim() || !email.includes('@')) {
+      setError('Please enter a valid email address first.');
       return;
     }
-    const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
-    if (!isMobile) {
-      setError('Truecaller verification only works on mobile browsers with the Truecaller app installed. Please use "Send OTP" on desktop.');
-      return;
-    }
-    const nonce = `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-    const origin = window.location.origin;
-    const url =
-      `truecallersdk://truesdk/web_verify?type=btmsheet` +
-      `&requestNonce=${encodeURIComponent(nonce)}` +
-      `&partnerKey=${encodeURIComponent(TRUECALLER_KEY)}` +
-      `&partnerName=CHEFNAVI` +
-      `&lang=en` +
-      `&privacyUrl=${encodeURIComponent(`${origin}/privacy`)}` +
-      `&termsUrl=${encodeURIComponent(`${origin}/terms`)}` +
-      `&loginPrefix=continue&loginSuffix=login&ctaPrefix=continuewith` +
-      `&ctaColor=%23e85d2a&ctaTextColor=%23ffffff&btnShape=round&skipOption=useanothernum`;
-    window.location.href = url;
-    setTimeout(() => {
-      if (!document.hidden) {
-        setError('Truecaller app did not open. Ensure Truecaller is installed on your phone or use "Send OTP".');
-      }
-    }, 1500);
-  }
-
-  async function handleSendOtp() {
     setError('');
     try {
-      const fullPhone = phone.trim().startsWith('+') ? phone.trim() : `${regionCode}${phone.trim()}`;
-      const res = await api.sendOtp(fullPhone, role);
+      const res = await api.sendEmailOtp(email.trim(), role);
       setOtpSent(true);
       setDevOtpHint(res.devOtp || '');
     } catch (err) {
-      setError(err.message || 'Failed to send OTP.');
+      setError(err.message || 'Failed to send Email OTP.');
     }
   }
 
-  async function handleVerifyOtp() {
+  async function handleVerifyEmailOtp() {
     setError('');
     try {
-      const fullPhone = phone.trim().startsWith('+') ? phone.trim() : `${regionCode}${phone.trim()}`;
-      await api.verifyOtp({ phone: fullPhone, otp, role });
-      setPhoneVerified(true);
+      await api.verifyEmailOtp({ email: email.trim(), otp, role });
+      setEmailVerified(true);
     } catch (err) {
-      setError(err.message || 'Invalid OTP.');
+      setError(err.message || 'Invalid Email OTP.');
     }
   }
 
   async function handleRegister(e) {
     e.preventDefault();
-    if (!phoneVerified) {
-      setError('Please verify your phone number with OTP before registering.');
+    if (!emailVerified) {
+      setError('Please verify your email with OTP before registering.');
       return;
     }
     setError('');
@@ -174,7 +141,7 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
             Login
           </button>
           <button type="button" className={`toggle-chip ${mode === 'register' ? 'active' : ''}`} onClick={() => setMode('register')}>
-            Register (OTP Verified)
+            Register (Email OTP)
           </button>
         </div>
 
@@ -217,78 +184,47 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
             )}
 
             <div className="form-group">
-              <label>Region & Phone Number (OTP Required)</label>
+              <label>Phone Number</label>
+              <input required placeholder="+91 98765 43210" value={phone} onChange={(e) => setPhone(e.target.value)} />
+            </div>
+
+            <div className="form-group">
+              <label>Email (OTP Required)</label>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                <select
-                  disabled={phoneVerified}
-                  value={regionCode}
-                  onChange={(e) => setRegionCode(e.target.value)}
-                  style={{ width: 110, flexShrink: 0 }}
-                >
-                  <option value="+91">🇮🇳 +91</option>
-                  <option value="+1">🇺🇸 +1</option>
-                  <option value="+44">🇬🇧 +44</option>
-                  <option value="+971">🇦🇪 +971</option>
-                  <option value="+65">🇸🇬 +65</option>
-                  <option value="+61">🇦🇺 +61</option>
-                </select>
                 <input
+                  type="email"
                   required
-                  disabled={phoneVerified}
-                  placeholder="9876543210"
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  style={{ flex: '1 1 160px', minWidth: 0 }}
+                  disabled={emailVerified}
+                  placeholder="partner@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  style={{ flex: '1 1 180px', minWidth: 0 }}
                 />
-                {!phoneVerified && (
-                  <div style={{ display: 'flex', gap: 8, flexBasis: '100%', marginTop: 4 }}>
-                    <button type="button" className="btn btn-ghost" style={{ flex: 1, justifyContent: 'center' }} onClick={handleSendOtp}>
-                      Send OTP
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      onClick={handleTruecallerVerify}
-                      aria-label="Verify with Truecaller"
-                      title="Verify with Truecaller (Mobile)"
-                      style={{
-                        borderColor: '#0087FF',
-                        color: '#0087FF',
-                        padding: '8px 16px',
-                        display: 'inline-flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                      }}
-                    >
-                      <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
-                        <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 13.86c-.36.98-1.76 1.72-2.66 1.82-.74.08-1.66-.18-3.68-.98-2.96-1.18-4.88-4.14-5.02-4.34-.14-.2-1.2-1.6-1.2-3.04 0-1.44.74-2.14 1.02-2.44.28-.3.6-.38.8-.38h.58c.18 0 .44-.06.68.52.26.62.88 2.14.96 2.3.08.16.12.34.02.54-.1.2-.16.32-.3.5-.14.18-.3.4-.42.54-.14.14-.28.3-.12.58.16.28.72 1.18 1.54 1.92 1.06.94 1.94 1.24 2.22 1.38.28.14.44.12.6-.06.16-.18.7-.82.88-1.1.18-.28.38-.24.64-.14.26.1 1.66.78 1.94.92.28.14.48.2.54.32.08.12.08.7-.28 1.68z" />
-                      </svg>
-                    </button>
-                  </div>
+                {!emailVerified && (
+                  <button type="button" className="btn btn-ghost" onClick={handleSendEmailOtp}>
+                    Send OTP
+                  </button>
                 )}
               </div>
             </div>
 
-            {otpSent && !phoneVerified && (
+            {otpSent && !emailVerified && (
               <div className="form-group">
-                <div className="success-banner">
-                  {devOtpHint ? `OTP: ${devOtpHint}` : 'OTP sent to your phone via SMS!'}
-                </div>
-                <label>Enter 6-digit OTP</label>
+                <div className="success-banner">OTP sent to your email! Please check your inbox.</div>
+                <label>Enter 6-digit Email OTP</label>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <input value={otp} onChange={(e) => setOtp(e.target.value)} placeholder="123456" />
-                  <button type="button" className="btn btn-primary" onClick={handleVerifyOtp}>
+                  <button type="button" className="btn btn-primary" onClick={handleVerifyEmailOtp}>
                     Verify OTP
                   </button>
                 </div>
               </div>
             )}
 
-            {phoneVerified && <div className="success-banner">✓ Phone number verified via OTP</div>}
+            {emailVerified && <div className="success-banner">✓ Email verified via OTP</div>}
 
-            <div className="form-group"><label>Email</label><input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} /></div>
             <div className="form-group"><label>Password (min 8 chars)</label><input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)} /></div>
-            <button type="submit" className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }} disabled={loading || !phoneVerified}>
+            <button type="submit" className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }} disabled={loading || !emailVerified}>
               {loading ? 'Creating...' : 'Create Partner Account'}
             </button>
           </form>

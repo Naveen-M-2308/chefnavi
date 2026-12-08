@@ -2,7 +2,8 @@ const mongoose = require('mongoose');
 
 const otpVerificationSchema = new mongoose.Schema(
   {
-    phone: { type: String, required: true, trim: true },
+    phone: { type: String, default: '', trim: true },
+    email: { type: String, default: '', lowercase: true, trim: true },
     otp: { type: String, required: true },
     role: {
       type: String,

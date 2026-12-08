@@ -4,10 +4,13 @@ import { api } from '../api';
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
 export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
-  const [mode, setMode] = useState('login');
+  const [mode, setMode] = useState('login'); // 'login' | 'register' | 'email_otp'
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [otp, setOtp] = useState('');
+  const [otpSent, setOtpSent] = useState(false);
+  const [devOtpHint, setDevOtpHint] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
   const [error, setError] = useState('');
@@ -57,7 +60,34 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
           initGoogle();
         }
       }, 200);
-      return () => clearInterval(timer);
+      async function handleSendEmailOtp() {
+    setError('');
+    try {
+      const res = await api.sendEmailOtp(email, 'customer');
+      setOtpSent(true);
+      setDevOtpHint(res.devOtp || '');
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleVerifyEmailOtp(e) {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const data = await api.verifyEmailOtp({ email, otp, role: 'customer', name });
+      localStorage.setItem('chefnavi_token', data.token);
+      onAuthSuccess(data.user);
+      onClose();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  return () => clearInterval(timer);
     }
   }, [isOpen, onAuthSuccess, onClose]);
 
@@ -72,6 +102,33 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
         mode === 'login'
           ? await api.login({ email, password })
           : await api.register({ name, email, password, phone, address });
+      localStorage.setItem('chefnavi_token', data.token);
+      onAuthSuccess(data.user);
+      onClose();
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleSendEmailOtp() {
+    setError('');
+    try {
+      const res = await api.sendEmailOtp(email, 'customer');
+      setOtpSent(true);
+      setDevOtpHint(res.devOtp || '');
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleVerifyEmailOtp(e) {
+    e.preventDefault();
+    setError('');
+    setLoading(true);
+    try {
+      const data = await api.verifyEmailOtp({ email, otp, role: 'customer', name });
       localStorage.setItem('chefnavi_token', data.token);
       onAuthSuccess(data.user);
       onClose();
@@ -115,6 +172,54 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
           <span style={{ flex: 1, height: 1, background: 'var(--border)' }} />
         </div>
 
+        <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+          <button
+            type="button"
+            className={`toggle-chip ${mode !== 'email_otp' ? 'active' : ''}`}
+            onClick={() => { setMode('login'); setError(''); }}
+          >
+            Password
+          </button>
+          <button
+            type="button"
+            className={`toggle-chip ${mode === 'email_otp' ? 'active' : ''}`}
+            onClick={() => { setMode('email_otp'); setError(''); }}
+          >
+            Email OTP
+          </button>
+        </div>
+
+        {mode === 'email_otp' ? (
+          <form onSubmit={handleVerifyEmailOtp}>
+            <div className="form-group">
+              <label>Email</label>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input
+                  type="email"
+                  required
+                  placeholder="you@example.com"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+                <button type="button" className="btn btn-ghost" onClick={handleSendEmailOtp}>
+                  Send OTP
+                </button>
+              </div>
+            </div>
+            {otpSent && (
+              <>
+                <div className="success-banner">OTP sent to your email! Please check your inbox.</div>
+                <div className="form-group">
+                  <label>Enter 6-digit OTP</label>
+                  <input required value={otp} onChange={(e) => setOtp(e.target.value)} placeholder="123456" />
+                </div>
+                <button type="submit" className="btn btn-primary" style={{ width: '100%', justifyContent: 'center' }} disabled={loading}>
+                  {loading ? 'Verifying...' : 'Verify & Sign In'}
+                </button>
+              </>
+            )}
+          </form>
+        ) : (
         <form onSubmit={handleSubmit}>
           {mode === 'register' && (
             <div className="form-group">
@@ -187,6 +292,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
             {loading ? 'Please wait...' : mode === 'login' ? 'Sign In' : 'Create Account'}
           </button>
         </form>
+        )}
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 14, fontSize: 13 }}>
           <button
