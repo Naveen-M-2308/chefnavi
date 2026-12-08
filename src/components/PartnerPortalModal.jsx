@@ -50,7 +50,8 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
     }
   }
 
-  const TRUECALLER_KEY = import.meta.env.VITE_TRUECALLER_CLIENT_ID;
+  const TRUECALLER_KEY =
+    import.meta.env.VITE_TRUECALLER_CLIENT_ID || 'g4g0ygyfvenspkjp-jijzwdrxnjyesihcuegi73savu';
 
   function handleTruecallerVerify() {
     if (!TRUECALLER_KEY) {
@@ -232,17 +233,15 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
                     <button type="button" className="btn btn-ghost" onClick={handleSendOtp}>
                       Send OTP
                     </button>
-                    {TRUECALLER_KEY && (
-                      <button
-                        type="button"
-                        className="btn btn-ghost"
-                        onClick={handleTruecallerVerify}
-                        title="Verify with Truecaller (Mobile)"
-                        style={{ borderColor: '#0087FF', color: '#0087FF' }}
-                      >
-                        Truecaller
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={handleTruecallerVerify}
+                      title="Verify with Truecaller (Mobile)"
+                      style={{ borderColor: '#0087FF', color: '#0087FF' }}
+                    >
+                      Truecaller
+                    </button>
                   </>
                 )}
               </div>
