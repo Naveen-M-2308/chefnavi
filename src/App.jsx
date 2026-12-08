@@ -15,6 +15,7 @@ import PartnerPortalModal from './components/PartnerPortalModal';
 import ProfileModal from './components/ProfileModal';
 import ContactModal from './components/ContactModal';
 import OffersModal from './components/OffersModal';
+import PopularGallery from './components/PopularGallery';
 
 const CATEGORIES = [
   'All',
@@ -118,6 +119,7 @@ export default function App() {
   const totalCartCount = useMemo(
     () => cart.reduce((sum, item) => sum + item.quantity, 0),
     [cart]
+
   );
 
   function addToCart(dish) {
@@ -210,6 +212,10 @@ export default function App() {
       setOffersOpen(true);
       return;
     }
+    if (id === 'about') {
+      document.getElementById('about-section')?.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
     if (id === 'contact' || payload.scrollTo === 'site-footer') {
       setContactOpen(true);
       return;
@@ -294,6 +300,78 @@ export default function App() {
           </div>
         </div>
       </section>
+
+      <section
+        className="container"
+        id="about-section"
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          alignItems: 'center',
+          paddingTop: 48,
+          paddingBottom: 48,
+        }}
+      >
+        <div
+          style={{
+            width: '100%',
+            background: 'var(--surface)',
+            border: '1px solid var(--border)',
+            borderRadius: 24,
+            padding: '44px 36px',
+            boxShadow: 'var(--shadow-md)',
+          }}
+        >
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 32, alignItems: 'center', marginBottom: 32 }}>
+            <div>
+              <span className="status-pill">About CHEFNAVI</span>
+              <h2 style={{ fontFamily: 'Playfair Display, serif', fontSize: 'clamp(28px, 3.6vw, 42px)', lineHeight: 1.15, margin: '14px 0 14px' }}>
+                Crafted by Chefs. Delivered with Precision.
+              </h2>
+              <p style={{ color: 'var(--ink-muted)', lineHeight: 1.75, margin: '0 0 14px', fontSize: 15.5 }}>
+                CHEFNAVI was founded with a simple promise: restaurant-grade culinary craft shouldn’t
+                lose its soul in transit. We partner directly with chef-led kitchens, source farm-fresh
+                produce every morning, and prepare every bowl, wood-fired pizza, and artisan burger
+                strictly to order.
+              </p>
+              <p style={{ color: 'var(--ink-muted)', lineHeight: 1.75, margin: 0, fontSize: 15.5 }}>
+                Our 4-role platform connects Customers, Partner Kitchens, Delivery Riders, and
+                Operations in real time—featuring live 3-stage order tracking, Google Maps routing,
+                and 4-digit OTP-verified doorstep handoff.
+              </p>
+            </div>
+
+            <div style={{ borderRadius: 20, overflow: 'hidden', border: '1px solid var(--border)', height: 300 }}>
+              <img
+                src="https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=900&q=80"
+                alt="CHEFNAVI Kitchen"
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+            </div>
+          </div>
+
+          <div className="kpi-grid" style={{ marginBottom: 0 }}>
+            <div className="kpi-card">
+              <span>🍲 Freshly Cooked</span>
+              <strong style={{ fontSize: 18 }}>100% Made to Order</strong>
+            </div>
+            <div className="kpi-card">
+              <span>⚡ Express Delivery</span>
+              <strong style={{ fontSize: 18 }}>25 Min Avg. Time</strong>
+            </div>
+            <div className="kpi-card">
+              <span>🔐 Safe Handoff</span>
+              <strong style={{ fontSize: 18 }}>4-Digit Delivery OTP</strong>
+            </div>
+            <div className="kpi-card">
+              <span>⭐ Top Rated</span>
+              <strong style={{ fontSize: 18 }}>4.9 / 5.0 Customer Score</strong>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <PopularGallery dishes={dishes} onSelectDish={setSelectedDish} />
 
       <main className="container" id="menu-section">
         <div className="filter-bar">
@@ -439,6 +517,38 @@ export default function App() {
           setCartOpen(true);
         }}
       />
+
+      <a
+        href={`https://wa.me/916379052630?text=${encodeURIComponent(
+          'Hii Naveen, my queries is: '
+        )}`}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="WhatsApp Support & Order"
+        title="WhatsApp Queries & Order"
+        style={{
+          position: 'fixed',
+          bottom: 22,
+          right: 22,
+          zIndex: 55,
+          background: '#25D366',
+          color: '#fff',
+          borderRadius: 999,
+          padding: '12px 18px',
+          display: 'inline-flex',
+          alignItems: 'center',
+          gap: 8,
+          fontWeight: 700,
+          fontSize: 14,
+          textDecoration: 'none',
+          boxShadow: '0 10px 24px rgba(37, 211, 102, 0.35)',
+        }}
+      >
+        <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
+          <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91S17.5 2 12.04 2zm5.82 14.07c-.24.68-1.4 1.3-1.95 1.38-.52.08-1.18.11-1.9-.12-.44-.14-1-.33-1.72-.64-3.03-1.31-5-4.35-5.15-4.55-.15-.2-1.23-1.64-1.23-3.13 0-1.49.78-2.22 1.06-2.52.28-.3.61-.38.81-.38.2 0 .41 0 .59.01.19.01.44-.07.69.53.26.62.88 2.14.96 2.3.08.16.13.35.02.55-.11.2-.16.33-.32.51-.16.18-.34.4-.48.54-.16.16-.32.33-.14.65.18.32.81 1.34 1.74 2.17 1.2 1.07 2.21 1.4 2.53 1.56.32.16.51.13.7-.08.19-.21.81-.94 1.03-1.26.22-.32.43-.27.72-.16.29.11 1.85.87 2.17 1.03.32.16.53.24.61.37.08.13.08.76-.16 1.44z" />
+        </svg>
+        WhatsApp
+      </a>
 
       <Footer onNavAction={handleNavAction} />
     </>
