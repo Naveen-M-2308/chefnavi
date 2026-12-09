@@ -95,8 +95,19 @@ router.put('/me/profile', requireAuth, requireRole('delivery'), async (req, res)
 router.patch('/me/orders/:id', requireAuth, requireRole('delivery'), validateObjectId, async (req, res) => {
   try {
     const { deliveryStatus, deliveryOtp } = req.body;
-    const existingOrder = await Order.findById(req.params.id);
+    const [existingOrder, partner] = await Promise.all([
+      Order.findById(req.params.id),
+      DeliveryPartner.findById(req.user.deliveryPartnerId),
+    ]);
     if (!existingOrder) return res.status(404).json({ message: 'Order not found.' });
+
+    const isAssigned =
+      (existingOrder.deliveryPartner?.partnerId &&
+        String(existingOrder.deliveryPartner.partnerId) === String(req.user.deliveryPartnerId)) ||
+      (partner?.name && existingOrder.deliveryPartner?.name === partner.name);
+    if (!isAssigned) {
+      return res.status(403).json({ message: 'Access denied: order is not assigned to you.' });
+    }
 
     if (deliveryStatus === 'Delivered' && existingOrder.deliveryOtp) {
       if (String(deliveryOtp || '').trim() !== existingOrder.deliveryOtp) {

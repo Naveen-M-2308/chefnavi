@@ -1,7 +1,10 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
-const JWT_SECRET = process.env.JWT_SECRET || 'chefnavi_super_secret_key_change_in_production';
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+  throw new Error('FATAL: JWT_SECRET environment variable must be set in production.');
+}
+const JWT_SECRET = process.env.JWT_SECRET || 'chefnavi_dev_secret_only';
 
 function signToken(user) {
   return jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, {

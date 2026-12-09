@@ -107,13 +107,30 @@ router.get('/my', requireAuth, async (req, res) => {
   }
 });
 
-router.get('/track/:orderNumber', async (req, res) => {
+router.get('/track/:orderNumber', optionalAuth, async (req, res) => {
   try {
     const cleanNum = req.params.orderNumber.trim().replace(/^#/, '').toUpperCase();
     const order = await Order.findOne({ orderNumber: cleanNum });
     if (!order) {
       return res.status(404).json({ message: 'Order not found.' });
     }
+    const isOwner =
+      req.user &&
+      (req.user.role === 'admin' || (order.user && String(order.user) === String(req.user._id)));
+
+    if (!isOwner) {
+      const masked = order.toObject();
+      const rawPhone = masked.customerInfo?.phone || '';
+      masked.customerInfo = {
+        name: masked.customerInfo?.name ? `${masked.customerInfo.name[0]}***` : 'Guest',
+        phone: rawPhone.length > 4 ? `${'*'.repeat(rawPhone.length - 4)}${rawPhone.slice(-4)}` : '****',
+        address: masked.customerInfo?.city || 'Hidden',
+        city: masked.customerInfo?.city || '',
+      };
+      delete masked.deliveryOtp;
+      return res.json({ order: masked });
+    }
+
     res.json({ order });
   } catch (err) {
     res.status(500).json({ message: 'Failed to track order.', error: err.message });

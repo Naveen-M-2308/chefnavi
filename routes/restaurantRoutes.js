@@ -157,9 +157,11 @@ router.delete('/me/dishes/:id', requireAuth, requireRole('restaurant'), validate
   }
 });
 
-router.get('/me/orders', requireAuth, requireRole('restaurant'), async (_req, res) => {
+router.get('/me/orders', requireAuth, requireRole('restaurant'), async (req, res) => {
   try {
-    const orders = await Order.find().sort({ createdAt: -1 });
+    const orders = await Order.find({
+      $or: [{ restaurant: req.user.restaurantId }, { restaurant: null }],
+    }).sort({ createdAt: -1 });
     res.json({ orders });
   } catch (err) {
     res.status(500).json({ message: 'Failed to load orders.', error: err.message });
@@ -169,13 +171,14 @@ router.get('/me/orders', requireAuth, requireRole('restaurant'), async (_req, re
 router.patch('/me/orders/:id', requireAuth, requireRole('restaurant'), validateObjectId, async (req, res) => {
   try {
     const { status } = req.body;
-    const order = await Order.findByIdAndUpdate(
-      req.params.id,
-      { status },
-      { new: true, runValidators: true }
-    );
-    if (!order) return res.status(404).json({ message: 'Order not found.' });
-    res.json({ order });
+    const existing = await Order.findById(req.params.id);
+    if (!existing) return res.status(404).json({ message: 'Order not found.' });
+    if (existing.restaurant && String(existing.restaurant) !== String(req.user.restaurantId)) {
+      return res.status(403).json({ message: 'Access denied: order belongs to another restaurant.' });
+    }
+    existing.status = status;
+    await existing.save();
+    res.json({ order: existing });
   } catch (err) {
     res.status(400).json({ message: 'Failed to update order status.', error: err.message });
   }
