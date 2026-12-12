@@ -15,6 +15,7 @@ const otpRoutes = require('./routes/otpRoutes');
 const restaurantRoutes = require('./routes/restaurantRoutes');
 const deliveryRoutes = require('./routes/deliveryRoutes');
 const customerRoutes = require('./routes/customerRoutes');
+const razorpayRoutes = require('./routes/razorpayRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -56,6 +57,7 @@ app.use('/api/admin', adminRoutes);
 app.use('/api/restaurants', restaurantRoutes);
 app.use('/api/delivery', deliveryRoutes);
 app.use('/api/customer', customerRoutes);
+app.use('/api', razorpayRoutes);
 
 app.use((err, _req, res, _next) => {
   console.error('[CHEFNAVI API Error]', err);

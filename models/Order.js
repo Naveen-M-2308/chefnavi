@@ -19,7 +19,7 @@ const orderSchema = new mongoose.Schema(
       name: { type: String, required: true, trim: true },
       phone: { type: String, required: true, trim: true },
       address: { type: String, required: true, trim: true },
-      city: { type: String, default: 'Bengaluru', trim: true },
+      city: { type: String, default: '', trim: true },
       notes: { type: String, default: '' },
     },
     items: { type: [orderItemSchema], required: true },
@@ -43,6 +43,11 @@ const orderSchema = new mongoose.Schema(
       partnerId: { type: mongoose.Schema.Types.ObjectId, ref: 'DeliveryPartner', default: null },
       name: { type: String, default: '' },
       phone: { type: String, default: '' },
+    },
+    riderLocation: {
+      lat: { type: Number, default: null },
+      lng: { type: Number, default: null },
+      updatedAt: { type: Date, default: null },
     },
     restaurant: { type: mongoose.Schema.Types.ObjectId, ref: 'Restaurant', default: null },
     deliveryStatus: {

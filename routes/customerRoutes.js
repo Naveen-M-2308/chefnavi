@@ -85,6 +85,16 @@ router.patch('/orders/:id/cancel', validateObjectId, async (req, res) => {
   }
 });
 
+// Clear all customer order history
+router.delete('/orders', async (req, res) => {
+  try {
+    const result = await Order.deleteMany({ user: req.user._id });
+    res.json({ message: 'Order history cleared.', deletedCount: result.deletedCount });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to clear order history.', error: err.message });
+  }
+});
+
 // Reviews & Ratings
 router.post('/reviews', async (req, res) => {
   try {

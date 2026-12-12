@@ -44,15 +44,16 @@ export const api = {
   truecallerLogin: (payload) => request('POST', '/auth/truecaller', payload),
   me: () => request('GET', '/auth/me'),
 
-  // OTP Auth
-  sendOtp: (phone, role = 'customer') => request('POST', '/otp/send', { phone, role }),
-  verifyOtp: (payload) => request('POST', '/otp/verify', payload),
+  // Email OTP Auth
   sendEmailOtp: (email, role = 'customer') => request('POST', '/otp/email/send', { email, role }),
   verifyEmailOtp: (payload) => request('POST', '/otp/email/verify', payload),
 
   // Customer Orders, Addresses & Reviews
+  createRazorpayOrder: (payload) => request('POST', '/create-order', payload),
+  verifyRazorpayPayment: (payload) => request('POST', '/verify-payment', payload),
   placeOrder: (payload) => request('POST', '/orders', payload),
   getMyOrders: () => request('GET', '/orders/my'),
+  clearMyOrders: () => request('DELETE', '/customer/orders'),
   trackOrder: (orderNumber) => request('GET', `/orders/track/${encodeURIComponent(orderNumber)}`),
   cancelMyOrder: (id) => request('PATCH', `/customer/orders/${id}/cancel`),
   updateProfile: (payload) => request('PUT', '/customer/profile', payload),
@@ -80,6 +81,10 @@ export const api = {
   registerDelivery: (payload) => request('POST', '/delivery/register', payload),
   deliveryDashboard: () => request('GET', '/delivery/me/dashboard'),
   deliveryUpdateProfile: (payload) => request('PUT', '/delivery/me/profile', payload),
+  deliveryAcceptOrder: (id) => request('POST', `/delivery/me/orders/${id}/accept`),
+  deliveryRejectOrder: (id, reason) => request('POST', `/delivery/me/orders/${id}/reject`, { reason }),
+  deliveryUpdateLocation: (id, lat, lng) =>
+    request('PATCH', `/delivery/me/orders/${id}/location`, { lat, lng }),
   deliveryUpdateOrder: (id, deliveryStatus, deliveryOtp) =>
     request('PATCH', `/delivery/me/orders/${id}`, { deliveryStatus, deliveryOtp }),
 

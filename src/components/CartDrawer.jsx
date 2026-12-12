@@ -17,7 +17,7 @@ export default function CartDrawer({
   const [name, setName] = useState(user?.name || '');
   const [phone, setPhone] = useState(user?.phone || '');
   const [address, setAddress] = useState(user?.address || '');
-  const [city, setCity] = useState('Bengaluru');
+  const [city, setCity] = useState('');
   const [notes, setNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('UPI');
   const [submitting, setSubmitting] = useState(false);
@@ -48,19 +48,73 @@ export default function CartDrawer({
     setError('');
     setSubmitting(true);
     try {
-      const payload = {
+      const orderPayload = {
         items: items.map((i) => ({ dishId: i._id, quantity: i.quantity })),
         customerInfo: { name, phone, address, city, notes },
         paymentMethod,
         promoCode: appliedPromo,
       };
-      const data = await api.placeOrder(payload);
-      onClearCart();
-      setCheckoutMode(false);
-      onOrderSuccess(data.order);
+
+      if (paymentMethod === 'COD') {
+        const data = await api.placeOrder(orderPayload);
+        onClearCart();
+        setCheckoutMode(false);
+        onOrderSuccess(data.order);
+        return;
+      }
+
+      if (!window.Razorpay) {
+        throw new Error('Razorpay Checkout script failed to load. Please refresh.');
+      }
+
+      const rzpOrder = await api.createRazorpayOrder({
+        amount: Math.max(100, Math.round(total * 100)),
+        currency: 'INR',
+        receipt: `chefnavi_${Date.now()}`,
+      });
+
+      const options = {
+        key: import.meta.env.VITE_RAZORPAY_KEY_ID,
+        amount: rzpOrder.amount,
+        currency: rzpOrder.currency,
+        name: 'CHEFNAVI Gourmet Kitchen',
+        description: 'Food Order Payment',
+        order_id: rzpOrder.order_id,
+        prefill: { name, contact: phone, email: user?.email || '' },
+        theme: { color: '#e85d2a' },
+        handler: async (response) => {
+          try {
+            await api.verifyRazorpayPayment({
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_signature: response.razorpay_signature,
+            });
+            const data = await api.placeOrder(orderPayload);
+            onClearCart();
+            setCheckoutMode(false);
+            onOrderSuccess(data.order);
+          } catch (err) {
+            setError(err.message || 'Payment verification failed.');
+          } finally {
+            setSubmitting(false);
+          }
+        },
+        modal: {
+          ondismiss: () => {
+            setSubmitting(false);
+            setError('Payment cancelled by user.');
+          },
+        },
+      };
+
+      const rzp = new window.Razorpay(options);
+      rzp.on('payment.failed', (resp) => {
+        setSubmitting(false);
+        setError(resp.error?.description || 'Payment failed. Please try again.');
+      });
+      rzp.open();
     } catch (err) {
       setError(err.message);
-    } finally {
       setSubmitting(false);
     }
   }

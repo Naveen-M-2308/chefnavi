@@ -1,8 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 
-const MAPS_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
-
 function getStageIndex(status) {
   if (status === 'Delivered') return 2;
   if (status === 'Out for Delivery') return 1;
@@ -31,6 +29,20 @@ export default function OrdersModal({ isOpen, onClose, user, latestOrder }) {
     }
   }, [isOpen, user, latestOrder]);
 
+  // Auto-poll live rider location every 5s while order is in Travel stage
+  useEffect(() => {
+    if (!isOpen || !trackedOrder || trackedOrder.status !== 'Out for Delivery') return;
+    const timer = setInterval(() => {
+      api
+        .trackOrder(trackedOrder.orderNumber)
+        .then((res) => {
+          if (res.order) setTrackedOrder(res.order);
+        })
+        .catch(() => {});
+    }, 5000);
+    return () => clearInterval(timer);
+  }, [isOpen, trackedOrder?.orderNumber, trackedOrder?.status]);
+
   if (!isOpen) return null;
 
   async function handleTrack(e) {
@@ -49,9 +61,6 @@ export default function OrdersModal({ isOpen, onClose, user, latestOrder }) {
 
   const stageIdx = trackedOrder ? getStageIndex(trackedOrder.status) : 0;
   const stages = ['1. Order Confirmed', '2. Travel', '3. Completed'];
-  const mapQuery = encodeURIComponent(
-    `${trackedOrder?.customerInfo?.address || 'Indiranagar'}, ${trackedOrder?.customerInfo?.city || 'Bengaluru'}`
-  );
 
   return (
     <div className="overlay center" onClick={onClose}>
@@ -85,43 +94,69 @@ export default function OrdersModal({ isOpen, onClose, user, latestOrder }) {
             </div>
 
             {trackedOrder.status !== 'Cancelled' && (
-              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, margin: '12px 0' }}>
-                {stages.map((label, idx) => {
-                  const active = idx <= stageIdx;
-                  return (
-                    <div
-                      key={label}
-                      style={{
-                        padding: '8px 6px',
-                        borderRadius: 10,
-                        textAlign: 'center',
-                        fontSize: 12,
-                        fontWeight: 700,
-                        background: active ? 'var(--accent)' : 'var(--surface-alt)',
-                        color: active ? '#fff' : 'var(--ink-muted)',
-                      }}
-                    >
-                      {label}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
+              <>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, margin: '12px 0' }}>
+                  {stages.map((label, idx) => {
+                    const active = idx <= stageIdx;
+                    const isTravelActive = idx === 1 && active;
+                    return (
+                      <div
+                        key={label}
+                        style={{
+                          padding: '8px 6px',
+                          borderRadius: 10,
+                          textAlign: 'center',
+                          fontSize: 12,
+                          fontWeight: 700,
+                          background: isTravelActive ? '#f59e0b' : active ? 'var(--accent)' : 'var(--surface-alt)',
+                          color: active ? '#fff' : 'var(--ink-muted)',
+                        }}
+                      >
+                        {isTravelActive ? `✓ ${label}` : label}
+                      </div>
+                    );
+                  })}
+                </div>
 
-            {trackedOrder.deliveryOtp && trackedOrder.status !== 'Delivered' && trackedOrder.status !== 'Cancelled' && (
-              <div
-                style={{
-                  background: 'var(--accent-soft)',
-                  color: 'var(--accent-dark)',
-                  padding: '8px 12px',
-                  borderRadius: 10,
-                  fontSize: 13,
-                  fontWeight: 700,
-                  marginBottom: 10,
-                }}
-              >
-                🔐 Delivery Verification OTP: <span style={{ fontSize: 16 }}>{trackedOrder.deliveryOtp}</span> (Share with rider on arrival)
-              </div>
+                {stageIdx === 1 && (
+                  <div
+                    style={{
+                      background: 'var(--accent-soft)',
+                      border: '1px solid var(--accent)',
+                      borderRadius: 12,
+                      padding: '10px 14px',
+                      marginBottom: 12,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13, fontWeight: 700, color: 'var(--accent-dark)', marginBottom: 6 }}>
+                      <span>🛵 Rider is on the way!</span>
+                      <span>{trackedOrder.deliveryStatus || 'Out for Delivery'}</span>
+                    </div>
+                    <div style={{ height: 6, borderRadius: 999, background: 'rgba(232,93,42,0.2)', overflow: 'hidden', marginBottom: 6 }}>
+                      <div style={{ width: '65%', height: '100%', background: 'var(--accent)', borderRadius: 999 }} />
+                    </div>
+                    {trackedOrder.deliveryPartner?.name && (
+                      <div style={{ fontSize: 12.5, color: 'var(--ink)' }}>
+                        Rider: <strong>{trackedOrder.deliveryPartner.name}</strong> ({trackedOrder.deliveryPartner.phone})
+                      </div>
+                    )}
+                    {trackedOrder.riderLocation?.lat && (
+                      <div style={{ marginTop: 8 }}>
+                        <a
+                          href={`https://www.google.com/maps/dir/?api=1&origin=${trackedOrder.riderLocation.lat},${trackedOrder.riderLocation.lng}&destination=${encodeURIComponent(
+                            `${trackedOrder.customerInfo?.address || ''}, ${trackedOrder.customerInfo?.city || ''}`
+                          )}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--accent-dark)' }}
+                        >
+                          📡 Track Live Rider Route on Google Maps ↗
+                        </a>
+                      </div>
+                    )}
+                  </div>
+                )}
+              </>
             )}
 
             <div style={{ fontSize: 13 }}>
@@ -131,23 +166,30 @@ export default function OrdersModal({ isOpen, onClose, user, latestOrder }) {
               Total: <strong>₹{trackedOrder.total}</strong> · {trackedOrder.paymentMethod} · Delivering to{' '}
               {trackedOrder.customerInfo?.address}
             </div>
-
-            {MAPS_KEY && trackedOrder.status !== 'Cancelled' && (
-              <div style={{ marginTop: 12, borderRadius: 12, overflow: 'hidden', border: '1px solid var(--border)', height: 170 }}>
-                <iframe
-                  title="Order Delivery Map"
-                  width="100%"
-                  height="100%"
-                  style={{ border: 0 }}
-                  loading="lazy"
-                  src={`https://www.google.com/maps/embed/v1/place?key=${MAPS_KEY}&q=${mapQuery}`}
-                />
-              </div>
-            )}
           </div>
         )}
 
-        <h4 style={{ margin: '18px 0 10px' }}>Order History</h4>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', margin: '18px 0 10px' }}>
+          <h4 style={{ margin: 0 }}>Order History</h4>
+          {user && orders.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              style={{ color: 'var(--nonveg)' }}
+              onClick={() => {
+                if (!window.confirm('Clear your entire order history?')) return;
+                api.clearMyOrders()
+                  .then(() => {
+                    setOrders([]);
+                    setTrackedOrder(null);
+                  })
+                  .catch((err) => setError(err.message));
+              }}
+            >
+              Clear History
+            </button>
+          )}
+        </div>
         {!user ? (
           <p style={{ fontSize: 13, color: 'var(--ink-muted)' }}>
             Sign in to view all your saved orders, or enter an order number above to track a guest order.

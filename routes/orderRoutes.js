@@ -76,7 +76,7 @@ router.post('/', optionalAuth, async (req, res) => {
         name: customerInfo.name.trim(),
         phone: customerInfo.phone.trim(),
         address: customerInfo.address.trim(),
-        city: (customerInfo.city || 'Bengaluru').trim(),
+        city: (customerInfo.city || '').trim(),
         notes: (customerInfo.notes || '').trim(),
       },
       items: orderItems,

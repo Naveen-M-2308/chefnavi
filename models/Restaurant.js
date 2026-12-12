@@ -9,6 +9,7 @@ const restaurantSchema = new mongoose.Schema(
     phone: { type: String, required: true, trim: true },
     openHours: { type: String, default: '10:00 AM – 11:30 PM' },
     cuisineType: { type: String, default: 'Multi-Cuisine Gourmet' },
+    fssaiNumber: { type: String, default: '', trim: true },
     rating: { type: Number, default: 4.8, min: 0, max: 5 },
     isOpen: { type: Boolean, default: true },
     isApproved: { type: Boolean, default: true },

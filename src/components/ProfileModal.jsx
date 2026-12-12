@@ -13,7 +13,7 @@ const DEFAULT_AVATARS = {
   )}`,
 };
 
-export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onOpenOrders, onLogout }) {
+export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onOpenOrders, onLogout, onResetTheme }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -21,7 +21,7 @@ export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onO
   const [gender, setGender] = useState('male');
   const [avatar, setAvatar] = useState('');
   const [addresses, setAddresses] = useState([]);
-  const [newAddr, setNewAddr] = useState({ label: 'Home', street: '', city: 'Bengaluru', pincode: '560038', phone: '' });
+  const [newAddr, setNewAddr] = useState({ label: 'Home', street: '', city: '', pincode: '', phone: '' });
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -61,7 +61,7 @@ export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onO
     setError('');
     try {
       await api.addAddress({ ...newAddr, phone: newAddr.phone || phone || '9999999999' });
-      setNewAddr({ label: 'Home', street: '', city: 'Bengaluru', pincode: '560038', phone: '' });
+      setNewAddr({ label: 'Home', street: '', city: '', pincode: '', phone: '' });
       const res = await api.getAddresses();
       setAddresses(res.addresses || []);
     } catch (err) {
@@ -124,7 +124,28 @@ export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onO
             </div>
             <div className="form-group">
               <label>Profile Image URL</label>
-              <input value={avatar} onChange={(e) => setAvatar(e.target.value)} placeholder="https://..." />
+              <div style={{ display: 'flex', gap: 8 }}>
+                <input value={avatar} onChange={(e) => setAvatar(e.target.value)} placeholder="https://..." />
+                {(avatar || user.avatar) && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ color: 'var(--nonveg)', flexShrink: 0 }}
+                    onClick={async () => {
+                      setAvatar('');
+                      try {
+                        const res = await api.updateProfile({ name, phone, address, gender, avatar: '' });
+                        onUserUpdated(res.user);
+                        setMsg('Profile image removed.');
+                      } catch (err) {
+                        setError(err.message);
+                      }
+                    }}
+                  >
+                    Remove
+                  </button>
+                )}
+              </div>
             </div>
             <div className="form-group">
               <label>Phone Number</label>
@@ -173,7 +194,7 @@ export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onO
           <button type="submit" className="btn btn-ghost">+ Add Address</button>
         </form>
 
-        <div style={{ display: 'flex', gap: 10, marginTop: 22, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
+        <div style={{ display: 'flex', gap: 10, marginTop: 22, paddingTop: 14, borderTop: '1px solid var(--border)', flexWrap: 'wrap' }}>
           <button
             type="button"
             className="btn btn-primary"
@@ -184,6 +205,25 @@ export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onO
             }}
           >
             📦 Track Orders
+          </button>
+          <button
+            type="button"
+            className="btn btn-ghost"
+            style={{ flex: 1, justifyContent: 'center' }}
+            onClick={async () => {
+              onResetTheme?.();
+              setAvatar('');
+              setGender('male');
+              try {
+                const res = await api.updateProfile({ name, phone, address, gender: 'male', avatar: '' });
+                onUserUpdated(res.user);
+                setMsg('Theme and profile image reset to default.');
+              } catch (err) {
+                setError(err.message);
+              }
+            }}
+          >
+            ↺ Reset Theme & Image
           </button>
           <button
             type="button"

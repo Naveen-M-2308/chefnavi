@@ -15,6 +15,11 @@ export default function DeliveryDashboard({ onClose, onLogout }) {
   const [profile, setProfile] = useState(null);
   const [toast, setToast] = useState('');
   const [error, setError] = useState('');
+  const [acceptedPopup, setAcceptedPopup] = useState(null);
+  const [otpInput, setOtpInput] = useState('');
+  const [otpRequested, setOtpRequested] = useState(false);
+  const [showRouteMap, setShowRouteMap] = useState(false);
+  const [rideStarted, setRideStarted] = useState(false);
 
   function notify(msg) {
     setToast(msg);
@@ -35,6 +40,24 @@ export default function DeliveryDashboard({ onClose, onLogout }) {
   useEffect(() => {
     load();
   }, []);
+
+  // Stream live GPS location while rider has an active Out for Delivery order
+  useEffect(() => {
+    const activeOrder = data?.orders?.find((o) => o.status === 'Out for Delivery');
+    if (!activeOrder || !navigator.geolocation) return;
+
+    const watchId = navigator.geolocation.watchPosition(
+      (pos) => {
+        api
+          .deliveryUpdateLocation(activeOrder._id, pos.coords.latitude, pos.coords.longitude)
+          .catch(() => {});
+      },
+      () => {},
+      { enableHighAccuracy: true, maximumAge: 5000 }
+    );
+
+    return () => navigator.geolocation.clearWatch(watchId);
+  }, [data?.orders]);
 
   async function handleStatus(orderId, deliveryStatus) {
     try {
@@ -105,6 +128,7 @@ export default function DeliveryDashboard({ onClose, onLogout }) {
         {data && (
           <div className="kpi-grid">
             <div className="kpi-card"><span>Active Deliveries</span><strong>{data.stats.assignedCount}</strong></div>
+            <div className="kpi-card"><span>Delayed (&gt;30m)</span><strong style={{ color: 'var(--nonveg)' }}>{data.orders.filter((o) => o.status !== 'Delivered' && o.status !== 'Cancelled' && (Date.now() - new Date(o.createdAt).getTime()) > 30 * 60 * 1000).length}</strong></div>
             <div className="kpi-card"><span>Completed</span><strong>{data.stats.completedCount}</strong></div>
             <div className="kpi-card"><span>Total Earnings</span><strong>₹{data.stats.earnings}</strong></div>
             <div className="kpi-card"><span>Availability</span><strong>{data.partner?.status || 'Available'}</strong></div>
@@ -112,18 +136,106 @@ export default function DeliveryDashboard({ onClose, onLogout }) {
         )}
 
         {tab === 'deliveries' && data && (
-          <div className="admin-card table-wrap">
+          <>
+            {data.availableOrders?.length > 0 && (
+              <div className="admin-card table-wrap" style={{ marginBottom: 18, borderColor: 'var(--veg)' }}>
+                <h4 style={{ color: 'var(--veg)' }}>🟢 Available Orders (Self-Accept)</h4>
+                <table className="admin-table">
+                  <thead>
+                    <tr><th>Order #</th><th>Customer &amp; Address</th><th>Items</th><th>Amount</th><th>Action</th></tr>
+                  </thead>
+                  <tbody>
+                    {data.availableOrders.map((o) => (
+                      <tr key={o._id}>
+                        <td><strong>#{o.orderNumber}</strong></td>
+                        <td>
+                          <div>{o.customerInfo?.name} ({o.customerInfo?.phone})</div>
+                          <small style={{ color: 'var(--ink-muted)' }}>{o.customerInfo?.address}, {o.customerInfo?.city}</small>
+                        </td>
+                        <td style={{ fontSize: 12, maxWidth: 200 }}>
+                          {o.items?.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                        </td>
+                        <td><strong>₹{o.total}</strong> ({o.paymentMethod})</td>
+                        <td>
+                          <button
+                            className="btn btn-primary btn-sm"
+                            onClick={() =>
+                              api.deliveryAcceptOrder(o._id)
+                                .then((res) => {
+                                  notify(`Accepted #${o.orderNumber}`);
+                                  setAcceptedPopup(res.order || o);
+                                  load();
+                                })
+                                .catch((e) => setError(e.message))
+                            }
+                          >
+                            Accept Order
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            {data.orders.some((o) => o.status !== 'Delivered' && o.status !== 'Cancelled' && (Date.now() - new Date(o.createdAt).getTime()) > 30 * 60 * 1000) && (
+              <div className="admin-card table-wrap" style={{ marginBottom: 18, borderColor: 'var(--nonveg)' }}>
+                <h4 style={{ color: 'var(--nonveg)' }}>⚠️ Delayed Orders (&gt;30 mins)</h4>
+                <table className="admin-table">
+                  <thead>
+                    <tr><th>Order #</th><th>Customer &amp; Address</th><th>Elapsed</th><th>Status</th></tr>
+                  </thead>
+                  <tbody>
+                    {data.orders
+                      .filter((o) => o.status !== 'Delivered' && o.status !== 'Cancelled' && (Date.now() - new Date(o.createdAt).getTime()) > 30 * 60 * 1000)
+                      .map((o) => (
+                        <tr key={o._id}>
+                          <td>
+                            <button
+                              type="button"
+                              onClick={() => { setOtpRequested(false); setOtpInput(''); setAcceptedPopup(o); }}
+                              style={{ background: 'none', border: 'none', color: 'var(--accent)', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                            >
+                              #{o.orderNumber}
+                            </button>
+                          </td>
+                          <td>{o.customerInfo?.name} · {o.customerInfo?.address}</td>
+                          <td style={{ color: 'var(--nonveg)', fontWeight: 700 }}>
+                            {Math.floor((Date.now() - new Date(o.createdAt).getTime()) / 60000)} min ago
+                          </td>
+                          <td><span className="status-pill">{o.deliveryStatus || o.status}</span></td>
+                        </tr>
+                      ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+
+            <div className="admin-card table-wrap">
+              <h4>Recent &amp; Assigned Deliveries</h4>
             <table className="admin-table">
               <thead>
-                <tr><th>Order #</th><th>Customer & Address</th><th>Amount</th><th>Delivery Status</th><th>Update Step</th></tr>
+                <tr><th>Order #</th><th>Customer &amp; Delivery Address</th><th>Items</th><th>Amount</th><th>Delivery Status</th><th>Update Step</th></tr>
               </thead>
               <tbody>
                 {data.orders.filter((o) => o.status !== 'Delivered' && o.status !== 'Cancelled').map((o) => (
                   <tr key={o._id}>
-                    <td><strong>#{o.orderNumber}</strong></td>
+                    <td>
+                      <button
+                        type="button"
+                        onClick={() => { setOtpRequested(false); setOtpInput(''); setAcceptedPopup(o); }}
+                        style={{ background: 'none', border: 'none', color: 'var(--accent)', fontWeight: 700, cursor: 'pointer', padding: 0 }}
+                      >
+                        #{o.orderNumber}
+                      </button>
+                    </td>
                     <td>
                       <div>{o.customerInfo?.name} ({o.customerInfo?.phone})</div>
                       <small style={{ color: 'var(--ink-muted)' }}>{o.customerInfo?.address}, {o.customerInfo?.city}</small>
+                    </td>
+                    <td style={{ fontSize: 12, maxWidth: 200 }}>
+                      {o.items?.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
                     </td>
                     <td>₹{o.total} ({o.paymentMethod})</td>
                     <td><span className="status-pill">{o.deliveryStatus || 'Pending Assignment'}</span></td>
@@ -144,6 +256,7 @@ export default function DeliveryDashboard({ onClose, onLogout }) {
               </tbody>
             </table>
           </div>
+          </>
         )}
 
         {tab === 'earnings' && data && (
@@ -180,6 +293,271 @@ export default function DeliveryDashboard({ onClose, onLogout }) {
           </form>
         )}
       </main>
+      {acceptedPopup && (
+        <div className="overlay center" onClick={() => { setAcceptedPopup(null); setOtpRequested(false); setOtpInput(''); }}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
+            <div className="modal-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                <div className="brand-mark" style={{ width: 44, height: 44, fontSize: 18 }}>
+                  {acceptedPopup.customerInfo?.name?.[0]?.toUpperCase() || 'C'}
+                </div>
+                <div>
+                  <h3 style={{ margin: 0 }}>{acceptedPopup.customerInfo?.name}</h3>
+                  <small style={{ color: 'var(--ink-muted)' }}>
+                    Order #{acceptedPopup.orderNumber} · 📞 {acceptedPopup.customerInfo?.phone}
+                  </small>
+                </div>
+              </div>
+              <button className="close-btn" onClick={() => { setAcceptedPopup(null); setOtpRequested(false); setOtpInput(''); }}>×</button>
+            </div>
+
+            <div className="order-card" style={{ marginBottom: 12 }}>
+              <div style={{ fontSize: 13, marginBottom: 6 }}>
+                <strong>📍 Drop Location:</strong> {acceptedPopup.customerInfo?.address}, {acceptedPopup.customerInfo?.city}
+              </div>
+              <div style={{ fontSize: 13 }}>
+                <strong>🍲 Items:</strong> {acceptedPopup.items?.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+              </div>
+            </div>
+
+            {showRouteMap && import.meta.env.VITE_GOOGLE_MAPS_API_KEY && (
+              <div
+                style={{
+                  position: 'fixed',
+                  inset: 0,
+                  zIndex: 80,
+                  background: 'var(--bg)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                }}
+              >
+                <div
+                  style={{
+                    padding: '12px 16px',
+                    background: '#0f5132',
+                    color: '#fff',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                  }}
+                >
+                  <div>
+                    <div style={{ fontSize: 12, opacity: 0.85 }}>
+                      {rideStarted ? '🛵 Two-Wheeler Ride Started · Live Navigation' : 'Your location → Drop'}
+                    </div>
+                    <div style={{ fontWeight: 700, fontSize: 14 }}>
+                      📍 {acceptedPopup.customerInfo?.address}, {acceptedPopup.customerInfo?.city}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    className="close-btn"
+                    style={{ background: '#fff', color: '#111' }}
+                    onClick={() => setShowRouteMap(false)}
+                  >
+                    ×
+                  </button>
+                </div>
+
+                <div style={{ flex: 1, position: 'relative' }}>
+                  <iframe
+                    title="Full-Screen Live Route Directions"
+                    width="100%"
+                    height="100%"
+                    style={{ border: 0 }}
+                    loading="lazy"
+                    src={`https://www.google.com/maps/embed/v1/directions?key=${import.meta.env.VITE_GOOGLE_MAPS_API_KEY}&origin=${encodeURIComponent(
+                      acceptedPopup.riderLocation?.lat
+                        ? `${acceptedPopup.riderLocation.lat},${acceptedPopup.riderLocation.lng}`
+                        : `${acceptedPopup.customerInfo?.city || 'Tiruppur'}`
+                    )}&destination=${encodeURIComponent(
+                      `${acceptedPopup.customerInfo?.address || ''}, ${acceptedPopup.customerInfo?.city || ''}`
+                    )}&mode=driving`}
+                  />
+                </div>
+
+                <div
+                  style={{
+                    padding: '14px 16px',
+                    background: 'var(--surface)',
+                    borderTop: '1px solid var(--border)',
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'center',
+                    gap: 10,
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <div>
+                    <div style={{ fontWeight: 700, fontSize: 15 }}>🛵 Two-wheeler · #{acceptedPopup.orderNumber}</div>
+                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
+                      {acceptedPopup.customerInfo?.name} · {acceptedPopup.customerInfo?.phone}
+                    </div>
+                  </div>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() => {
+                        setRideStarted(true);
+                        api.deliveryUpdateOrder(acceptedPopup._id, 'On the Way').catch(() => {});
+                        notify('Two-wheeler ride started in-app!');
+                      }}
+                    >
+                      {rideStarted ? '🛵 Riding Live...' : '🛵 Start'}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      onClick={() => {
+                        if (navigator.geolocation) {
+                          navigator.geolocation.getCurrentPosition((pos) => {
+                            setAcceptedPopup((prev) =>
+                              prev
+                                ? { ...prev, riderLocation: { lat: pos.coords.latitude, lng: pos.coords.longitude } }
+                                : prev
+                            );
+                          });
+                        }
+                      }}
+                    >
+                      ⌖ Re-center
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      style={{ background: 'var(--veg)' }}
+                      onClick={async () => {
+                        setShowRouteMap(false);
+                        setRideStarted(false);
+                        await api.deliveryUpdateOrder(acceptedPopup._id, 'On the Way');
+                        setOtpRequested(true);
+                      }}
+                    >
+                      ✅ Reached
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost"
+                      style={{ color: 'var(--nonveg)', borderColor: 'var(--nonveg)' }}
+                      onClick={async () => {
+                        const reason = window.prompt('Enter reason for cancelling this ride:');
+                        if (!reason || !reason.trim()) return;
+                        try {
+                          await api.deliveryRejectOrder(acceptedPopup._id, reason.trim());
+                          notify(`Ride cancelled for #${acceptedPopup.orderNumber}.`);
+                          setShowRouteMap(false);
+                          setRideStarted(false);
+                          setAcceptedPopup(null);
+                          load();
+                        } catch (err) {
+                          setError(err.message);
+                        }
+                      }}
+                    >
+                      ❌ Cancel Ride
+                    </button>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {otpRequested && (
+              <div className="form-group" style={{ marginBottom: 12 }}>
+                <div className="success-banner">4-digit OTP emailed to customer! Enter it below:</div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <input
+                    placeholder="Enter 4-digit OTP"
+                    value={otpInput}
+                    onChange={(e) => setOtpInput(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={async () => {
+                      try {
+                        await api.deliveryUpdateOrder(acceptedPopup._id, 'Delivered', otpInput.trim());
+                        notify(`Order #${acceptedPopup.orderNumber} Delivered!`);
+                        setAcceptedPopup(null);
+                        setOtpRequested(false);
+                        setOtpInput('');
+                        load();
+                      } catch (err) {
+                        setError(err.message);
+                      }
+                    }}
+                  >
+                    Verify & Complete
+                  </button>
+                </div>
+              </div>
+            )}
+
+            <button
+              type="button"
+              className="btn btn-primary"
+              style={{ width: '100%', justifyContent: 'center', marginBottom: 10 }}
+              onClick={() => {
+                setShowRouteMap((prev) => !prev);
+                if (navigator.geolocation) {
+                  navigator.geolocation.getCurrentPosition(
+                    (pos) => {
+                      setAcceptedPopup((prev) =>
+                        prev
+                          ? { ...prev, riderLocation: { lat: pos.coords.latitude, lng: pos.coords.longitude } }
+                          : prev
+                      );
+                    },
+                    () => {}
+                  );
+                }
+              }}
+            >
+              {showRouteMap ? '🗺️ Hide Direction' : '🧭 Start Direction'}
+            </button>
+
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ flex: 1, justifyContent: 'center', background: 'var(--veg)' }}
+                onClick={async () => {
+                  try {
+                    await api.deliveryUpdateOrder(acceptedPopup._id, 'On the Way');
+                    setOtpRequested(true);
+                  } catch (err) {
+                    setError(err.message);
+                  }
+                }}
+              >
+                ✅ Reached
+              </button>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ flex: 1, justifyContent: 'center', color: 'var(--nonveg)', borderColor: 'var(--nonveg)' }}
+                onClick={async () => {
+                  const reason = window.prompt('Enter reason for rejecting this delivery:');
+                  if (!reason || !reason.trim()) return;
+                  try {
+                    await api.deliveryRejectOrder(acceptedPopup._id, reason.trim());
+                    notify(`Order #${acceptedPopup.orderNumber} passed to next rider.`);
+                    setAcceptedPopup(null);
+                    setOtpRequested(false);
+                    setOtpInput('');
+                    load();
+                  } catch (err) {
+                    setError(err.message);
+                  }
+                }}
+              >
+                ❌ Reject
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

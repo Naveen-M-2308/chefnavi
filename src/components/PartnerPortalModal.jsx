@@ -23,10 +23,12 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
   const [ownerName, setOwnerName] = useState('');
   const [restaurantName, setRestaurantName] = useState('');
   const [address, setAddress] = useState('');
+  const [fssaiNumber, setFssaiNumber] = useState('');
 
   // Delivery register
   const [riderName, setRiderName] = useState('');
   const [vehicleType, setVehicleType] = useState('EV');
+  const [vehicleNumber, setVehicleNumber] = useState('');
   const [zone, setZone] = useState('Indiranagar');
 
   if (!isOpen) return null;
@@ -93,6 +95,7 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
               restaurantName,
               address,
               phone,
+              fssaiNumber,
             })
           : await api.registerDelivery({
               name: riderName,
@@ -100,6 +103,7 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
               password,
               phone,
               vehicleType,
+              vehicleNumber,
               zone,
             });
       localStorage.setItem('chefnavi_token', data.token);
@@ -196,6 +200,7 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
               <>
                 <div className="form-group"><label>Owner Name</label><input required value={ownerName} onChange={(e) => setOwnerName(e.target.value)} /></div>
                 <div className="form-group"><label>Restaurant Name</label><input required value={restaurantName} onChange={(e) => setRestaurantName(e.target.value)} /></div>
+                <div className="form-group"><label>FSSAI Certificate / License No.</label><input required placeholder="e.g. 11224334000918" value={fssaiNumber} onChange={(e) => setFssaiNumber(e.target.value)} /></div>
                 <div className="form-group"><label>Address</label><input required value={address} onChange={(e) => setAddress(e.target.value)} /></div>
               </>
             ) : (
@@ -206,6 +211,7 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
                     <option value="EV">EV</option><option value="Scooter">Scooter</option><option value="Bike">Bike</option>
                   </select>
                 </div>
+                <div className="form-group"><label>Vehicle No.</label><input required placeholder="e.g. KA-03-EV-4412" value={vehicleNumber} onChange={(e) => setVehicleNumber(e.target.value)} /></div>
                 <div className="form-group"><label>Zone</label><input value={zone} onChange={(e) => setZone(e.target.value)} /></div>
               </>
             )}

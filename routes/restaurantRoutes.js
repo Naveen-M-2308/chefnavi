@@ -23,7 +23,7 @@ router.get('/', async (_req, res) => {
 // Public: Register a new Restaurant + Owner account
 router.post('/register', async (req, res) => {
   try {
-    const { ownerName, email, password, restaurantName, branchCode, address, city, phone, cuisineType } = req.body;
+    const { ownerName, email, password, restaurantName, branchCode, address, city, phone, cuisineType, fssaiNumber } = req.body;
     if (!ownerName || !email || !password || !restaurantName || !address || !phone) {
       return res.status(400).json({ message: 'All required restaurant fields must be filled.' });
     }
@@ -55,6 +55,7 @@ router.post('/register', async (req, res) => {
       city: city || 'Bengaluru',
       phone: phone.trim(),
       cuisineType: cuisineType || 'Multi-Cuisine Gourmet',
+      fssaiNumber: (fssaiNumber || '').trim(),
       owner: user._id,
       isOpen: true,
       isApproved: true,

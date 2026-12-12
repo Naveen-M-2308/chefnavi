@@ -21,6 +21,30 @@ router.post('/send', async (req, res) => {
     await OTPVerification.deleteMany({ phone: cleanPhone, role });
     await OTPVerification.create({ phone: cleanPhone, otp, role, expiresAt });
 
+    const { VONAGE_API_KEY, VONAGE_API_SECRET, VONAGE_FROM_NAME } = process.env;
+    if (VONAGE_API_KEY && VONAGE_API_SECRET) {
+      const toPhone = (cleanPhone.startsWith('+') ? cleanPhone : `+91${cleanPhone}`).replace(/\D/g, '');
+      const vonageRes = await fetch('https://rest.nexmo.com/sms/json', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          api_key: VONAGE_API_KEY,
+          api_secret: VONAGE_API_SECRET,
+          to: toPhone,
+          from: VONAGE_FROM_NAME || 'CHEFNAVI',
+          text: `Your CHEFNAVI verification OTP is ${otp}. Valid for 5 minutes.`,
+        }),
+      });
+      const vonageData = await vonageRes.json().catch(() => ({}));
+      const msgStatus = vonageData?.messages?.[0]?.status;
+      if (!vonageRes.ok || (msgStatus && msgStatus !== '0')) {
+        return res.status(502).json({
+          message: vonageData?.messages?.[0]?.['error-text'] || 'Failed to send Vonage SMS OTP.',
+        });
+      }
+      return res.json({ message: 'OTP sent to your phone via Vonage SMS.' });
+    }
+
     const { TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_PHONE_NUMBER } = process.env;
     if (
       TWILIO_ACCOUNT_SID &&
@@ -201,6 +225,56 @@ router.post('/email/verify', async (req, res) => {
     res.json({ token, user: user.toSafeJSON() });
   } catch (err) {
     res.status(500).json({ message: 'Email OTP verification failed.', error: err.message });
+  }
+});
+
+// Verify Firebase Phone Auth ID Token
+router.post('/firebase', async (req, res) => {
+  try {
+    const { idToken, role = 'customer', name } = req.body;
+    if (!idToken) {
+      return res.status(400).json({ message: 'Firebase idToken is required.' });
+    }
+
+    const apiKey = process.env.VITE_FIREBASE_API_KEY;
+    if (!apiKey) {
+      return res.status(500).json({ message: 'Firebase API key not configured on server.' });
+    }
+
+    const lookupRes = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${apiKey}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+    const lookupData = await lookupRes.json();
+    const fbUser = lookupData?.users?.[0];
+    if (!lookupRes.ok || !fbUser?.phoneNumber) {
+      return res.status(401).json({ message: 'Invalid Firebase phone token.' });
+    }
+
+    const cleanPhone = fbUser.phoneNumber;
+    let user = await User.findOne({ phone: cleanPhone, role });
+    if (!user) {
+      const safeEmail = `${role}.${cleanPhone.replace(/\D/g, '')}@phone.chefnavi.com`;
+      user = await User.create({
+        name: name?.trim() || `${role.toUpperCase()} User`,
+        email: safeEmail,
+        phone: cleanPhone,
+        role,
+      });
+    }
+
+    if (user.isActive === false) {
+      return res.status(403).json({ message: 'This account has been suspended.' });
+    }
+
+    const token = signToken(user);
+    res.json({ token, user: user.toSafeJSON() });
+  } catch (err) {
+    res.status(500).json({ message: 'Firebase phone verification failed.', error: err.message });
   }
 });
 

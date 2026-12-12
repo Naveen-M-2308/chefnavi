@@ -172,7 +172,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
           <span style={{ flex: 1, height: 1, background: 'var(--border)' }} />
         </div>
 
-        <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 14, flexWrap: 'wrap' }}>
           <button
             type="button"
             className={`toggle-chip ${mode !== 'email_otp' ? 'active' : ''}`}

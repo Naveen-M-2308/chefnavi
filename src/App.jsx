@@ -51,6 +51,7 @@ export default function App() {
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [selectedDish, setSelectedDish] = useState(null);
   const [latestOrder, setLatestOrder] = useState(null);
+  const [orderSuccessPopup, setOrderSuccessPopup] = useState(null);
   const [adminOpen, setAdminOpen] = useState(false);
   const [partnerOpen, setPartnerOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -196,7 +197,7 @@ export default function App() {
   function handleOrderSuccess(order) {
     setLatestOrder(order);
     setCartOpen(false);
-    setOrdersOpen(true);
+    setOrderSuccessPopup(order);
   }
 
   function handleNavAction(id, payload = {}) {
@@ -341,10 +342,10 @@ export default function App() {
               </p>
             </div>
 
-            <div style={{ borderRadius: 20, overflow: 'hidden', border: '1px solid var(--border)', height: 300 }}>
+            <div style={{ borderRadius: 20, overflow: 'hidden', border: '1px solid var(--border)', height: 340 }}>
               <img
-                src="https://images.unsplash.com/photo-1555396273-367ea4eb4db5?auto=format&fit=crop&w=900&q=80"
-                alt="CHEFNAVI Kitchen"
+                src="https://images.unsplash.com/photo-1556910103-1c02745aae4d?auto=format&fit=crop&w=900&q=80"
+                alt="CHEFNAVI Chef Cooking"
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
               />
             </div>
@@ -479,6 +480,44 @@ export default function App() {
         latestOrder={latestOrder}
       />
 
+      {orderSuccessPopup && (
+        <div className="overlay center" onClick={() => setOrderSuccessPopup(null)}>
+          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 420, textAlign: 'center' }}>
+            <div style={{ fontSize: 44, marginBottom: 8 }}>🎉</div>
+            <h3 style={{ margin: '0 0 8px' }}>Order Placed Successfully!</h3>
+            <p style={{ color: 'var(--ink-muted)', fontSize: 14, margin: '0 0 16px' }}>
+              Thank you for ordering with <strong>CHEFNAVI</strong>. Your food is being prepared fresh.
+            </p>
+            <div className="order-card" style={{ textAlign: 'left', marginBottom: 18 }}>
+              <div style={{ marginBottom: 6 }}><strong>Order ID:</strong> #{orderSuccessPopup.orderNumber}</div>
+              <div style={{ marginBottom: 6 }}><strong>Total:</strong> ₹{orderSuccessPopup.total} ({orderSuccessPopup.paymentMethod})</div>
+              <div><strong>Delivering to:</strong> {orderSuccessPopup.customerInfo?.address}</div>
+            </div>
+            <div style={{ display: 'flex', gap: 10 }}>
+              <button
+                type="button"
+                className="btn btn-ghost"
+                style={{ flex: 1, justifyContent: 'center' }}
+                onClick={() => setOrderSuccessPopup(null)}
+              >
+                Continue
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                style={{ flex: 1, justifyContent: 'center' }}
+                onClick={() => {
+                  setOrderSuccessPopup(null);
+                  setOrdersOpen(true);
+                }}
+              >
+                Track Order
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       <DishModal
         dish={selectedDish}
         onClose={() => setSelectedDish(null)}
@@ -502,6 +541,7 @@ export default function App() {
         onUserUpdated={setUser}
         onOpenOrders={() => setOrdersOpen(true)}
         onLogout={handleLogout}
+        onResetTheme={() => setTheme('light')}
       />
 
       <ContactModal
