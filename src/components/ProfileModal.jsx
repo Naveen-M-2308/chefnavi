@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
+import LocationPicker, { hasEntrance } from './LocationPicker';
 
 const DEFAULT_AVATARS = {
   male: `data:image/svg+xml;utf8,${encodeURIComponent(
@@ -21,7 +22,9 @@ export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onO
   const [gender, setGender] = useState('male');
   const [avatar, setAvatar] = useState('');
   const [addresses, setAddresses] = useState([]);
-  const [newAddr, setNewAddr] = useState({ label: 'Home', street: '', city: '', pincode: '', phone: '' });
+  const [sessions, setSessions] = useState([]);
+  const [newAddr, setNewAddr] = useState({ label: 'Home' });
+  const [addingAddress, setAddingAddress] = useState(false);
   const [msg, setMsg] = useState('');
   const [error, setError] = useState('');
 
@@ -33,6 +36,7 @@ export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onO
     setGender(user.gender || 'male');
     setAvatar(user.avatar || '');
     setEditing(false);
+    setSessions([]);
     setMsg('');
     setError('');
     api.getAddresses().then((res) => setAddresses(res.addresses || [])).catch(() => {});
@@ -60,8 +64,10 @@ export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onO
     e.preventDefault();
     setError('');
     try {
-      await api.addAddress({ ...newAddr, phone: newAddr.phone || phone || '9999999999' });
-      setNewAddr({ label: 'Home', street: '', city: '', pincode: '', phone: '' });
+      if (!hasEntrance(newAddr)) return;
+      await api.addAddress({ label: newAddr.label, phone: newAddr.phone || phone, deliveryLocation: newAddr });
+      setNewAddr({ label: 'Home' });
+      setAddingAddress(false);
       const res = await api.getAddresses();
       setAddresses(res.addresses || []);
     } catch (err) {
@@ -183,16 +189,20 @@ export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onO
           </div>
         ))}
 
-        <form onSubmit={handleAddAddress} style={{ display: 'grid', gridTemplateColumns: '1fr 2fr', gap: 8, marginTop: 10 }}>
+        {!addingAddress ? <button type="button" className="btn btn-ghost" onClick={() => setAddingAddress(true)}>+ Add Address</button> :
+        <form onSubmit={handleAddAddress} className="form-group">
           <select value={newAddr.label} onChange={(e) => setNewAddr({ ...newAddr, label: e.target.value })}>
             <option value="Home">Home</option>
             <option value="Work">Work</option>
             <option value="Other">Other</option>
           </select>
-          <input required placeholder="Street / Flat No." value={newAddr.street} onChange={(e) => setNewAddr({ ...newAddr, street: e.target.value })} />
-          <input placeholder="City" value={newAddr.city} onChange={(e) => setNewAddr({ ...newAddr, city: e.target.value })} />
-          <button type="submit" className="btn btn-ghost">+ Add Address</button>
-        </form>
+          <label>Contact phone
+            <input required type="tel" value={newAddr.phone ?? phone} onChange={e => setNewAddr({ ...newAddr, phone: e.target.value })} />
+          </label>
+          <LocationPicker value={newAddr} onChange={setNewAddr} />
+          <button type="submit" className="btn btn-primary" disabled={!hasEntrance(newAddr)}>Save address</button>
+          <button type="button" className="btn btn-ghost" onClick={() => setAddingAddress(false)}>Cancel</button>
+        </form>}
 
         <div style={{ display: 'flex', gap: 10, marginTop: 22, paddingTop: 14, borderTop: '1px solid var(--border)', flexWrap: 'wrap' }}>
           <button
@@ -236,6 +246,13 @@ export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onO
           >
             Sign Out
           </button>
+          <button className="btn btn-ghost" onClick={() => api.sessions().then(r => setSessions(r.sessions)).catch(e => setMsg(e.message))}>
+            Signed-in devices
+          </button>
+          {sessions.map((s, i) => <small key={i} style={{ overflowWrap: 'anywhere' }}>
+            {s.current ? 'This device · ' : ''}{new Date(s.createdAt).toLocaleString()} · {s.device}
+          </small>)}
+          <button className="btn btn-ghost" onClick={() => { onLogout(true); onClose(); }}>Sign out everywhere</button>
         </div>
       </div>
     </div>

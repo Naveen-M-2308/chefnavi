@@ -29,7 +29,7 @@ router.get('/dashboard', async (_req, res) => {
       ]);
 
     const totalRevenue = orders
-      .filter((o) => o.status !== 'Cancelled')
+      .filter((o) => o.status !== 'Cancelled' && o.paymentStatus === 'Paid')
       .reduce((sum, o) => sum + (o.total || 0), 0);
 
     const statusCounts = {
@@ -43,13 +43,17 @@ router.get('/dashboard', async (_req, res) => {
 
     for (const o of orders) {
       if (statusCounts[o.status] !== undefined) statusCounts[o.status] += 1;
-      if (o.status !== 'Cancelled' && paymentBreakdown[o.paymentMethod] !== undefined) {
+      if (o.status !== 'Cancelled' && o.paymentStatus === 'Paid' && paymentBreakdown[o.paymentMethod] !== undefined) {
         paymentBreakdown[o.paymentMethod] += o.total || 0;
       }
     }
 
     res.json({
       stats: {
+        securityEvents: await require('../models/AuditEvent').countDocuments({
+          at: { $gte: new Date(Date.now() - 86400000) }, route: /^(admin|razorpay|verify-payment|create-order):/, status: { $gte: 400 },
+        }),
+        refundReview: orders.filter(o => ['Refund Pending','Refund Failed'].includes(o.paymentStatus)).length,
         totalRevenue,
         totalOrders: orders.length,
         customersCount,
@@ -98,26 +102,95 @@ router.get('/orders', async (req, res) => {
   }
 });
 
-router.patch('/orders/:id', validateObjectId, async (req, res) => {
-  try {
-    const { status, paymentStatus, deliveryPartner } = req.body;
-    const update = {};
-    if (status) update.status = status;
-    if (paymentStatus) update.paymentStatus = paymentStatus;
-    if (deliveryPartner !== undefined) update.deliveryPartner = deliveryPartner;
+const { handler, check, changeKitchen, active } = require('../services/delivery');
+const { assign, release, nearbyRiders, stats } = require('../services/dispatch');
+const { Settings, settings } = require('../models/Dispatch');
+const { changed, refreshRider } = require('../services/realtime');
 
-    const order = await Order.findByIdAndUpdate(req.params.id, update, {
-      new: true,
-      runValidators: true,
-    });
-    if (!order) return res.status(404).json({ message: 'Order not found.' });
-    res.json({ order });
-  } catch (err) {
-    res.status(400).json({ message: 'Failed to update order.', error: err.message });
+
+router.patch('/orders/:id', validateObjectId, handler(async (req, res) => {
+  check(req.body.paymentStatus === undefined, 'Payment status is updated only by confirmed payments, refunds or COD collection.', 403);
+  const { status, deliveryPartner } = req.body;
+  const current = await Order.findById(req.params.id);
+  check(current, 'Order unavailable.', 404);
+  let order;
+  if (deliveryPartner !== undefined) {
+    if (deliveryPartner.partnerId) order = await assign(current._id, deliveryPartner.partnerId, true);
+    else {
+      check(current.deliveryPartner?.partnerId, 'No assigned rider.', 409);
+      order = await release(current._id, current.deliveryPartner.partnerId);
+    }
+  } else if (status) {
+    order = await changeKitchen(current._id, status);
+  } else {
+    check(false, 'Select a supported order action.');
   }
-});
+  changed(order, 'order', current.deliveryPartner?.partnerId || order.deliveryPartner?.partnerId);
+  res.json({ order });
+}));
 
-// 4. Order Export: Excel (.xlsx)
+router.get('/security', handler(async (_req, res) => {
+  const events = await require('../models/AuditEvent').find().sort('-at').limit(100);
+  res.json({ events });
+}));
+router.post('/orders/:id/refund', validateObjectId, handler(async (req, res) => {
+  const order = await require('../services/refunds').syncRefund(req.params.id);
+  res.json({ order });
+}));
+
+router.get('/dispatch', handler(async (req, res) => {
+  const [config, partners, orders, users] = await Promise.all([
+    settings(), DeliveryPartner.find().select('-bankDetails -profileImage -drivingLicence'),
+    Order.find({ status: active }).populate('restaurant', 'name pickupLocation').select('-pickupOtp'),
+    User.find({ role: 'delivery' }).select('partnerApproved isActive'),
+  ]);
+  const byId = new Map(users.map(user => [user.id, user]));
+  const history = await Order.find({ status: 'Delivered' }).select('deliveryPartner completedAt updatedAt status payout travelledMeters');
+  const riders = await Promise.all(partners.map(async p => {
+    const account = byId.get(String(p.user));
+    const partner = p.toObject();
+    if (p.status === 'Offline' || !p.lastFix || Date.now() - p.lastFix > require('../services/dispatch').freshness) {
+      delete partner.geo;
+      delete partner.location;
+    }
+    return { ...partner, approved: Boolean(account?.partnerApproved && account?.isActive),
+      stats: await stats(p, history.filter(o => String(o.deliveryPartner?.partnerId) === p.id)) };
+  }));
+  const { destinationPoint } = require('../models/GeoPoint');
+  res.json({ config, riders, orders: orders.map(o => ({ ...o.toObject(), needsConfirmation: !destinationPoint(o) })) });
+}));
+router.put('/dispatch', handler(async (req, res) => {
+  const { radiusKm, countdown, payout } = req.body;
+  check([radiusKm,countdown,payout].every(Number.isFinite) && Number.isInteger(countdown), 'Enter valid dispatch settings.');
+  const config = await Settings.findByIdAndUpdate('dispatch', { radiusKm, countdown, payout }, { new: true, upsert: true, runValidators: true });
+  res.json({ config });
+}));
+router.get('/orders/:id/nearby', validateObjectId, handler(async (req, res) => {
+  const order = await Order.findById(req.params.id);
+  check(order, 'Order missing.', 404);
+  res.json({ riders: await nearbyRiders(order, await settings()) });
+}));
+router.post('/orders/:id/resolve', validateObjectId, handler(async (req, res) => {
+  const resolution = String(req.body.resolution || '').trim();
+  check(resolution && resolution.length <= 500, 'Enter a resolution.');
+  const order = await Order.findOneAndUpdate({ _id: req.params.id, issues: { $elemMatch: { resolvedAt: null } } },
+    { $set: { 'issues.$[open].resolution': resolution, 'issues.$[open].resolvedAt': new Date() } },
+    { new: true, arrayFilters: [{ 'open.resolvedAt': null }] });
+  check(order, 'No open issues.', 409);
+  changed(order);
+  res.json({ order });
+}));
+router.post('/delivery-partners/:id/adjust', validateObjectId, handler(async (req, res) => {
+  const { amount, reason } = req.body;
+  check(Number.isSafeInteger(amount) && amount && Math.abs(amount) <= 100000 && typeof reason === 'string' &&
+    reason.trim() && reason.length <= 180, 'Enter a whole rupee adjustment and reason.');
+  const rider = await DeliveryPartner.findOneAndUpdate({ _id: req.params.id, earnings: { $gte: -amount } },
+    { $inc: { earnings: amount }, $push: { adjustments: { amount, reason, at: new Date(), admin: req.user._id } } }, { new: true });
+  check(rider, 'Invalid rider or negative balance.', 409);
+  refreshRider(rider.id);
+  res.json({ earnings: rider.earnings });
+}));
+
 router.get('/orders/export/excel', async (_req, res) => {
   try {
     const orders = await Order.find().sort({ createdAt: -1 });
@@ -174,7 +247,7 @@ router.get('/orders/export/pdf', async (_req, res) => {
     doc.moveDown(1);
 
     const totalRev = orders
-      .filter((o) => o.status !== 'Cancelled')
+      .filter((o) => o.status !== 'Cancelled' && o.paymentStatus === 'Paid')
       .reduce((s, o) => s + (o.total || 0), 0);
     doc.fontSize(11).fillColor('#111111').text(`Net Revenue: INR ${totalRev}`);
     doc.moveDown(0.8);
@@ -214,15 +287,17 @@ router.get('/payments', async (_req, res) => {
       totalPaid: 0,
       totalPending: 0,
       totalRefunded: 0,
+      refundReview: 0,
       byMethod: { UPI: 0, Card: 0, COD: 0 },
     };
 
     const payments = orders.map((o) => {
       const pStatus = o.paymentStatus || (o.paymentMethod === 'COD' ? 'Pending' : 'Paid');
       if (pStatus === 'Paid') summary.totalPaid += o.total;
-      else if (pStatus === 'Pending') summary.totalPending += o.total;
+      else if (pStatus === 'Refund Pending' || pStatus === 'Refund Failed') summary.refundReview += o.total;
+      else if (pStatus === 'Pending' && o.status !== 'Cancelled') summary.totalPending += o.total;
       else if (pStatus === 'Refunded') summary.totalRefunded += o.total;
-      if (summary.byMethod[o.paymentMethod] !== undefined) {
+      if (pStatus === 'Paid' && summary.byMethod[o.paymentMethod] !== undefined) {
         summary.byMethod[o.paymentMethod] += o.total;
       }
       return {
@@ -280,12 +355,17 @@ router.get('/customers', async (_req, res) => {
 
 router.patch('/customers/:id', validateObjectId, async (req, res) => {
   try {
-    const user = await User.findByIdAndUpdate(
-      req.params.id,
+    if (typeof req.body.isActive !== 'boolean') return res.status(400).json({ message: 'Choose an account status.' });
+    const user = await User.findOneAndUpdate(
+      { _id: req.params.id, role: 'customer' },
       { isActive: req.body.isActive },
       { new: true }
     );
     if (!user) return res.status(404).json({ message: 'Customer not found.' });
+    if (!user.isActive) {
+      await require('../models/Session').deleteMany({ user: user.id });
+      require('../services/realtime').disconnect('user:' + user.id);
+    }
     res.json({ customer: user.toSafeJSON() });
   } catch (err) {
     res.status(400).json({ message: 'Failed to update customer.', error: err.message });
@@ -340,5 +420,45 @@ registerCrud('/restaurants', Restaurant);
 registerCrud('/categories', Category, { sortOrder: 1, name: 1 });
 registerCrud('/delivery-partners', DeliveryPartner);
 registerCrud('/coupons', Coupon);
+
+router.get('/pending-partners', async (_req, res) => {
+  try {
+    const users = await User.find({
+      role: { $in: ['delivery', 'restaurant'] },
+      partnerApproved: false, isActive: true,
+    })
+      .select('name email phone role createdAt deliveryPartnerId restaurantId').populate('deliveryPartnerId', 'drivingLicence profileImage vehicleType vehicleNumber')
+      .sort({ createdAt: -1 });
+    res.json({ pendingPartners: users });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to load pending partners.', error: err.message });
+  }
+});
+
+router.patch('/partners/:userId/approve', async (req, res) => {
+  try {
+    const user = await User.findOneAndUpdate(
+      { _id: req.params.userId, isActive: true, partnerApproved: false, role: { $in: ['delivery','restaurant'] } },
+      { partnerApproved: true },
+      { new: true }
+    );
+    if (!user) return res.status(404).json({ message: 'Partner user not found.' });
+    if (user.restaurantId) await Restaurant.updateOne({ _id: user.restaurantId }, { isApproved: true });
+    res.json({ user: user.toSafeJSON() });
+  } catch (err) {
+    res.status(400).json({ message: 'Failed to approve partner.', error: err.message });
+  }
+});
+
+router.delete('/partners/:userId/reject', async (req, res) => {
+  try {
+    const user = await User.findOneAndUpdate({ _id: req.params.userId, partnerApproved: false,
+      role: { $in: ['delivery', 'restaurant'] } }, { isActive: false });
+    if (!user) return res.status(404).json({ message: 'Partner user not found.' });
+    res.json({ message: 'Registration rejected and archived.' });
+  } catch (err) {
+    res.status(400).json({ message: 'Failed to reject partner.', error: err.message });
+  }
+});
 
 module.exports = router;

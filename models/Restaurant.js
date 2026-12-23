@@ -1,11 +1,17 @@
 const mongoose = require('mongoose');
+const { pointSchema, point } = require('./GeoPoint');
 
 const restaurantSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
     branchCode: { type: String, required: true, unique: true, uppercase: true, trim: true },
     address: { type: String, required: true, trim: true },
-    city: { type: String, default: 'Bengaluru', trim: true },
+    pickupLocation: {
+      lat: { type: Number, min: -90, max: 90, default: null },
+      lng: { type: Number, min: -180, max: 180, default: null },
+    },
+    geo: pointSchema(),
+    city: { type: String, default: '', trim: true },
     phone: { type: String, required: true, trim: true },
     openHours: { type: String, default: '10:00 AM – 11:30 PM' },
     cuisineType: { type: String, default: 'Multi-Cuisine Gourmet' },
@@ -22,4 +28,8 @@ const restaurantSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+restaurantSchema.pre('validate', function () {
+  if (this.isModified('pickupLocation')) this.geo = point(this.pickupLocation) || undefined;
+});
+restaurantSchema.index({ geo: '2dsphere' });
 module.exports = mongoose.model('Restaurant', restaurantSchema);

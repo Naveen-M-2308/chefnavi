@@ -1,84 +1,41 @@
 const express = require('express');
-const crypto = require('crypto');
-const Razorpay = require('razorpay');
-
+const { optionalAuth } = require('../middleware/auth');
+const { handler, check } = require('../services/delivery');
+const { start, identify, capture, checkSignature } = require('../services/payments');
+const orderResponse = require('../services/orderResponse');
 const router = express.Router();
 
-function getRazorpayClient() {
-  const key_id = process.env.RAZORPAY_KEY_ID;
-  const key_secret = process.env.RAZORPAY_KEY_SECRET;
-  if (!key_id || !key_secret) {
-    return null;
-  }
-  return new Razorpay({ key_id, key_secret });
-}
-
-// STEP 1: Create Razorpay Order
-router.post('/create-order', async (req, res) => {
-  try {
-    const client = getRazorpayClient();
-    if (!client) {
-      return res.status(500).json({ message: 'Razorpay credentials not configured on server.' });
-    }
-
-    const amount = Number(req.body.amount);
-    const currency = req.body.currency || 'INR';
-    const receipt = req.body.receipt || `rcpt_${Date.now()}`;
-
-    if (!Number.isFinite(amount) || amount < 100) {
-      return res.status(400).json({ message: 'Amount must be at least 100 paise (INR 1).' });
-    }
-
-    const order = await client.orders.create({
-      amount: Math.round(amount),
-      currency,
-      receipt,
-    });
-
-    res.json({
-      order_id: order.id,
-      amount: order.amount,
-      currency: order.currency,
-    });
-  } catch (err) {
-    const status = err.statusCode === 401 ? 401 : 500;
-    res.status(status).json({
-      message: err.error?.description || err.message || 'Failed to create Razorpay order.',
-    });
-  }
+router.use(optionalAuth, (req, res, next) => {
+  if (req.user && req.user.role !== 'customer') return res.status(403).json({ message: 'Customer account required.' });
+  next();
 });
-
-// STEP 3: Verify Razorpay Payment Signature
-router.post('/verify-payment', (req, res) => {
-  try {
-    const { razorpay_order_id, razorpay_payment_id, razorpay_signature } = req.body;
-    if (!razorpay_order_id || !razorpay_payment_id || !razorpay_signature) {
-      return res.status(400).json({ message: 'Missing Razorpay payment verification fields.' });
-    }
-
-    const secret = process.env.RAZORPAY_KEY_SECRET;
-    if (!secret) {
-      return res.status(500).json({ message: 'Razorpay secret not configured on server.' });
-    }
-
-    const expectedSignature = crypto
-      .createHmac('sha256', secret)
-      .update(`${razorpay_order_id}|${razorpay_payment_id}`)
-      .digest('hex');
-
-    if (expectedSignature !== razorpay_signature) {
-      return res.status(400).json({ success: false, message: 'Invalid payment signature.' });
-    }
-
-    res.json({
-      success: true,
-      message: 'Payment verified successfully.',
-      razorpay_payment_id,
-      razorpay_order_id,
-    });
-  } catch (err) {
-    res.status(500).json({ message: 'Payment verification failed.', error: err.message });
-  }
-});
-
+router.post('/create-order', handler(async (req, res) => {
+  const setup = await start(req);
+  if (setup.complete) return orderResponse(req, res, setup.complete);
+  res.json(setup);
+}));
+router.post('/verify-payment', handler(async (req, res) => {
+  const { razorpay_order_id: orderId, razorpay_payment_id: paymentId, razorpay_signature } = req.body;
+  checkSignature(orderId + '|' + paymentId, razorpay_signature, process.env.RAZORPAY_KEY_SECRET);
+  await capture(paymentId, orderId, { key: identify(req).key });
+  res.json({ success: true, razorpay_payment_id: paymentId, razorpay_order_id: orderId });
+}));
 module.exports = router;
+
+// Mounted before JSON decoding. Conditional transitions and unique payment IDs
+// make replay harmless even for distinct webhook event IDs.
+module.exports.webhook = handler(async (req, res) => {
+  check(Buffer.isBuffer(req.body), 'Expected JSON.');
+  checkSignature(req.body, req.get('x-razorpay-signature'), process.env.RAZORPAY_WEBHOOK_SECRET);
+  const { event, payload } = JSON.parse(req.body.toString('utf8'));
+  if (event === 'payment.captured' || event === 'order.paid') {
+    const payment = payload?.payment?.entity;
+    check(payment && typeof payment.order_id === 'string', 'Invalid payment event.');
+    if (await require('../models/CheckoutAttempt').exists({ gatewayOrder: payment.order_id })) {
+      await capture(payment.id, payment.order_id);
+    }
+  } else if (['refund.processed', 'refund.failed', 'refund.created'].includes(event)) {
+    await require('../services/refunds').reconcile(payload?.refund?.entity);
+  }
+  res.json({ received: true });
+});

@@ -1,563 +1,404 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { MdDeliveryDining, MdHistory, MdPerson, MdWallet, MdMyLocation, MdOutlineNotificationsActive, MdStorefront } from 'react-icons/md';
 import { api } from '../api';
+import { useRiderLocation } from '../navigation/useRiderLocation';
+import { useDeliveryEvents } from '../useDeliveryEvents';
+import { PinMap } from './LocationPicker';
+import { distanceLabel } from '../navigation/routeProgress';
+import './delivery.css';
 
-const DELIVERY_STEPS = [
-  'Order Accepted',
-  'Reached Restaurant',
-  'Order Picked Up',
-  'On the Way',
-  'Delivered',
-];
+const OrderNavigation = lazy(() => import('./OrderNavigation'));
+const activeOrder = order => !['Delivered', 'Cancelled'].includes(order.status);
+const isDrop = order => order.status === 'Delivered' ||
+  ['Order Picked Up', 'On the Way', 'Arrived at Customer', 'OTP Verified'].includes(order.deliveryStatus);
+const tabs = [['deliveries', 'Nearby', MdStorefront], ['active','Active', MdDeliveryDining],
+  ['history','History',MdHistory], ['earnings','Earnings',MdWallet], ['profile','Profile',MdPerson]];
+let audio;
+function enableSound() {
+  try {
+    audio ||= new AudioContext();
+    audio.resume().catch(() => {});
+  } catch { /* Some browsers do not provide Web Audio. */ }
+}
+function ring() {
+  if (audio?.state !== 'running') return;
+  for (const [tone, delay] of [[650, 0], [880, 0.17]]) {
+    const wave = audio.createOscillator();
+    const gain = audio.createGain();
+    gain.gain.value = 0.08;
+    wave.frequency.value = tone;
+    wave.connect(gain).connect(audio.destination);
+    wave.start(audio.currentTime + delay);
+    wave.stop(audio.currentTime + delay + 0.15);
+  }
+}
 
-export default function DeliveryDashboard({ onClose, onLogout }) {
+function Offer({ item, now, busy, accept, decline, open }) {
+  const seconds = Math.max(0, Math.ceil((Date.parse(item.expiresAt) - now) / 1000));
+  return <article className="rider-offer">
+    <div className="rider-line"><span>New delivery · #{item.orderNumber}</span><b>{seconds}s</b></div>
+    <button className="rider-trip" onClick={() => open(item._id)}>
+      <span>Pickup · {distanceLabel(item.pickupMeters)}</span>
+      <strong>{item.restaurant.name}</strong>
+      <small>{item.restaurant.address}, {item.restaurant.city}</small>
+      <span>Delivery · {distanceLabel(item.deliveryMeters)}</span>
+      <strong>{item.customerInfo.city}</strong>
+      <small>Approx. {distanceLabel(item.totalMeters)} total · {item.estimatedMinutes} min · {item.paymentMethod}</small>
+      <small>Distances use direct estimates. Road directions open on the map.</small>
+    </button>
+    <div className="rider-line">
+      <button className="rider-secondary" disabled={busy} onClick={() => decline(item)}>Reject</button>
+      <button className="rider-primary" disabled={busy || !seconds} onClick={() => accept(item)}>Accept Order · ₹{item.payout}</button>
+    </div>
+  </article>;
+}
+
+function Trips({ list, open, empty }) {
+  if (!list.length) return <p className="rider-empty">{empty}</p>;
+  return list.map(order => <button key={order._id} className="rider-trip rider-list" onClick={() => open(order._id)}>
+    <span>#{order.orderNumber} · {order.status === 'Delivered' ? 'Delivered' : order.deliveryStatus}</span>
+    <strong>{isDrop(order) ? order.customerInfo.name : order.restaurant?.name || 'Pickup'}</strong>
+    <small>{order.customerInfo.address || order.customerInfo.city} · {order.paymentMethod}</small>
+    <b>{order.status === 'Delivered' ? '₹' + (order.payout ?? '—') + ' earned · ' +
+      new Date(order.completedAt || order.updatedAt).toLocaleDateString() : 'Open active delivery →'}</b>
+    {activeOrder(order) && Date.now() - Date.parse(order.createdAt) > 1800000 && <small>Delayed · over 30 min</small>}
+    {order.issues?.at(-1)?.resolution && <small>Support · {order.issues.at(-1).resolution}</small>}
+  </button>);
+}
+
+export default function DeliveryDashboard({ onClose, onLogout, practice = false }) {
   const [tab, setTab] = useState('deliveries');
   const [data, setData] = useState(null);
   const [profile, setProfile] = useState(null);
   const [toast, setToast] = useState('');
   const [error, setError] = useState('');
-  const [acceptedPopup, setAcceptedPopup] = useState(null);
-  const [otpInput, setOtpInput] = useState('');
-  const [otpRequested, setOtpRequested] = useState(false);
-  const [showRouteMap, setShowRouteMap] = useState(false);
-  const [rideStarted, setRideStarted] = useState(false);
-
+  const [actionError, setActionError] = useState('');
+  const [selectedId, setSelectedId] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [joining, setJoining] = useState(false);
+  const [clock, setClock] = useState(Date.now);
+  const [expanded, setExpanded] = useState(false);
+  const [alerts, setAlerts] = useState([]);
+  const seen = useRef(new Set());
+  const openedAssignment = useRef(null);
+  const version = useRef(0);
+  const writing = useRef(false);
+  const toastTimer = useRef(null);
+  const orders = data?.orders || [];
+  const active = orders.filter(activeOrder);
+  const completed = orders.filter(o => o.status === 'Delivered');
+  const online = Boolean(data && data.partner.status !== 'Offline');
+  const location = useRiderLocation(online, load, active[0]?.deliveryStatus);
+  const { point, gpsError, syncError } = location;
+  const now = clock + (data?.skew || 0);
+  const available = online && point && !gpsError && !syncError && !active.length ?
+    data.availableOrders.filter(o => Date.parse(o.expiresAt) > now) : [];
+  const offer = available.find(o => o._id === selectedId);
+  const selected = offer || orders.find(o => o._id === selectedId && o.status !== 'Cancelled');
+  const metrics = data?.stats;
+  useDeliveryEvents(load);
+  useEffect(() => {
+    const timer = setInterval(() => setClock(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  function open(id) {
+    setActionError('');
+    setSelectedId(id);
+  }
   function notify(msg) {
+    clearTimeout(toastTimer.current);
     setToast(msg);
-    setTimeout(() => setToast(''), 3000);
+    setAlerts(old => [msg, ...old].slice(0, 20));
+    toastTimer.current = setTimeout(() => setToast(''), 3500);
   }
 
   async function load() {
-    setError('');
+    if (writing.current) return;
+    const request = ++version.current;
     try {
       const res = await api.deliveryDashboard();
-      setData(res);
-      setProfile(res.partner);
+      if (request !== version.current) return;
+      setError('');
+      const received = Date.now();
+      setClock(received);
+      setData({ ...res, skew: res.serverTime - received });
+      const unseen = res.availableOrders.filter(item => !seen.current.has(item.offerId));
+      if (unseen.length) {
+        unseen.forEach(item => seen.current.add(item.offerId));
+        ring();
+        notify('New pickup · ' + unseen[0].restaurant.name);
+        setExpanded(true);
+        setTab(current => current === 'profile' ? current : 'deliveries');
+      }
+      const current = res.orders.find(activeOrder);
+      if (current && openedAssignment.current !== current._id) {
+        setTab('active');
+        open(current._id);
+      }
+      openedAssignment.current = current?._id || null;
+      setProfile(old => old || res.partner);
     } catch (err) {
-      setError(err.message);
+      if (request === version.current) setError(err.message);
     }
   }
 
   useEffect(() => {
     load();
+    const refresh = () => { if (!document.hidden) load(); };
+    const timer = setInterval(refresh, 20000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      version.current++;
+      clearInterval(timer);
+      clearTimeout(toastTimer.current);
+      document.removeEventListener('visibilitychange', refresh);
+    };
   }, []);
 
-  // Stream live GPS location while rider has an active Out for Delivery order
   useEffect(() => {
-    const activeOrder = data?.orders?.find((o) => o.status === 'Out for Delivery');
-    if (!activeOrder || !navigator.geolocation) return;
+    if (selectedId && !selected) {
+      open(null);
+      notify('This order is no longer available.');
+    }
+  }, [selectedId, selected]);
 
-    const watchId = navigator.geolocation.watchPosition(
-      (pos) => {
-        api
-          .deliveryUpdateLocation(activeOrder._id, pos.coords.latitude, pos.coords.longitude)
-          .catch(() => {});
-      },
-      () => {},
-      { enableHighAccuracy: true, maximumAge: 5000 }
-    );
-
-    return () => navigator.geolocation.clearWatch(watchId);
-  }, [data?.orders]);
-
-  async function handleStatus(orderId, deliveryStatus) {
+  async function save(action) {
+    if (writing.current) return false;
+    writing.current = true;
+    version.current++;
+    setBusy(true);
+    setActionError('');
     try {
-      let deliveryOtp = '';
-      if (deliveryStatus === 'Delivered') {
-        deliveryOtp = window.prompt('Enter the customer 4-digit Delivery OTP to complete:');
-        if (!deliveryOtp) return;
-      }
-      await api.deliveryUpdateOrder(orderId, deliveryStatus, deliveryOtp);
-      notify(`Status updated: ${deliveryStatus}`);
-      load();
+      await action();
+      return true;
     } catch (err) {
-      setError(err.message);
+      setActionError(err.message);
+      return false;
+    } finally {
+      writing.current = false;
+      setBusy(false);
+      load();
     }
   }
 
-  async function handleSaveProfile(e) {
+  function handleSaveProfile(e) {
     e.preventDefault();
-    try {
-      await api.deliveryUpdateProfile(profile);
+    const { name, phone, zone, profileImage, bankDetails } = profile;
+    save(async () => {
+      const result = await api.deliveryUpdateProfile({ name, phone, zone, profileImage, bankDetails });
+      setProfile(result.partner);
       notify('Profile & bank details saved.');
-      load();
-    } catch (err) {
-      setError(err.message);
-    }
+    });
   }
 
+  function setAvailability(goOnline, fix) {
+    save(async () => {
+      const result = await api.riderStatus(goOnline, fix);
+      setData(old => ({ ...old, partner: result.partner, availableOrders: [] }));
+      notify(goOnline ? 'Online · Listening for orders.' : 'You are offline.');
+    });
+  }
+
+  function toggleAvailability() {
+    if (joining) return setJoining(false);
+    if (online) return setAvailability(false);
+    if (point && !gpsError && Math.abs(Date.now() - point.timestamp) < 55000) {
+      return setAvailability(true, point);
+    }
+    setActionError('');
+    setJoining(true);
+    location.retry();
+  }
+
+  useEffect(() => {
+    if (!joining) return;
+    if (online || gpsError) {
+      setJoining(false);
+      return;
+    }
+    if (!busy && point && Math.abs(Date.now() - point.timestamp) < 55000) {
+      setJoining(false);
+      setAvailability(true, point);
+    }
+  }, [joining, online, gpsError, point, busy]);
+
+  // Never change availability from a callback that arrives long after a permission prompt.
+  useEffect(() => {
+    if (!joining) return;
+    const timeout = setTimeout(() => setJoining(false), 30000);
+    return () => clearTimeout(timeout);
+  }, [joining]);
+
+  function accept(item) {
+    return save(async () => {
+      const { order } = await api.deliveryAcceptOrder(item._id);
+      openedAssignment.current = order._id;
+      setData(old => ({ ...old, orders: [order, ...old.orders], availableOrders: [] }));
+      setTab('active');
+      open(order._id);
+      notify('Accepted #' + order.orderNumber);
+    });
+  }
+
+  function requestDestination() {
+    return save(async () => {
+      const { order } = await api.requestDestination(selected._id);
+      setData(old => ({ ...old, orders: old.orders.map(item => item._id === order._id ?
+        { ...order, restaurant: item.restaurant } : item) }));
+    });
+  }
+
+  function advance(nextStatus, details = {}) {
+    return save(async () => {
+      const { order } = await api.deliveryUpdateOrder(selected._id, nextStatus, details);
+      setData(old => ({
+        ...old, orders: old.orders.map(item => item._id === order._id ?
+          { ...item, ...order, restaurant: item.restaurant } : item),
+      }));
+      if (nextStatus === 'Delivered') {
+        open(null);
+        notify('Delivered #' + order.orderNumber + ' · ₹' + order.payout + ' earned');
+      }
+    });
+  }
+
+  function reject() {
+    const reason = window.prompt('Why are you rejecting this delivery?')?.trim();
+    if (!reason) return;
+    save(async () => {
+      await api.deliveryRejectOrder(selected._id, reason);
+      setData(old => ({ ...old, orders: old.orders.filter(item => item._id !== selected._id) }));
+      open(null);
+      notify('Order returned to available riders.');
+    });
+  }
+
+  function decline(order) {
+    save(async () => { await api.decline(order._id); open(null); });
+  }
+  function report() {
+    const reason = window.prompt('Describe the delivery problem for support.')?.trim();
+    if (!reason) return;
+    save(async () => {
+      await api.reportIssue(selected._id, reason);
+      notify('Issue sent to admin.');
+      open(null);
+    });
+  }
+  async function leave(action) {
+    if (online && !active.length) {
+      try { await api.riderStatus(false); }
+      catch (err) { setError(err.message); return; }
+    }
+    action();
+  }
+  const drag = useRef(null);
   return (
-    <div className="admin-shell">
-      <aside className="admin-sidebar">
-        <div className="admin-brand">
-          <div className="brand-mark">D</div>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 16 }}>Delivery Partner</div>
-            <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)' }}>
-              {data?.partner?.name || 'CHEFNAVI Rider'}
+    <main className="rider" onPointerDown={enableSound}>
+      <header className="rider-head">
+        <div><b>CHEFNAVI</b><span>{practice ? 'Test ride · No payment' : 'Delivery partner'}</span></div>
+        <button aria-label="Notifications" className="bell" onClick={() => setTab('alerts')}><MdOutlineNotificationsActive />{alerts.length}</button>
+        <button type="button" className={'rider-switch' + (online ? ' on' : '')} role="switch" aria-checked={online}
+          disabled={!data || busy || Boolean(active.length && online)} onClick={toggleAvailability}>
+          <i /> {online ? 'Online' : joining ? 'Cancel' : 'Go online'}
+        </button>
+      </header>
+      <section className="rider-map">
+        {point ? <PinMap fix={point} accuracy={point.accuracy} /> :
+          <div className="rider-location-help">
+            <div>
+              <MdMyLocation aria-hidden="true" />
+              <h2>{gpsError ? 'Location needed' : 'Finding your location…'}</h2>
+              {gpsError ? <>
+                <p>Turn on device location and allow this site to use your location in browser settings.</p>
+                <p>On a laptop, enable Wi-Fi for a better reading. For delivery, use a phone with precise location enabled.</p>
+              </> : <p>{joining ? 'You’ll go online once your location is confirmed.' :
+                'Allow location access to see your position on the map.'}</p>}
             </div>
-          </div>
+          </div>}
+        <div className="gps-status" role="status">
+          <MdMyLocation />
+          <span>{gpsError || syncError || (point ? 'GPS ±' + Math.ceil(point.accuracy) + ' m · ' +
+            new Date(point.timestamp).toLocaleTimeString() : joining ? 'Checking GPS to go online…' : 'Waiting for GPS…')}</span>
+          <button onClick={location.retry}>{gpsError || syncError ? 'Retry' : 'Refresh'}</button>
         </div>
-
-        <nav className="admin-nav">
-          <button className={`admin-nav-btn ${tab === 'deliveries' ? 'active' : ''}`} onClick={() => setTab('deliveries')}>
-            <span>🛵</span><span>Assigned Deliveries</span>
-          </button>
-          <button className={`admin-nav-btn ${tab === 'earnings' ? 'active' : ''}`} onClick={() => setTab('earnings')}>
-            <span>💰</span><span>Earnings & History</span>
-          </button>
-          <button className={`admin-nav-btn ${tab === 'profile' ? 'active' : ''}`} onClick={() => setTab('profile')}>
-            <span>🏦</span><span>Profile & Bank Details</span>
-          </button>
-        </nav>
-
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <button className="btn btn-ghost admin-exit-btn" onClick={onClose}>← Storefront</button>
-          <button className="btn btn-ghost admin-exit-btn" onClick={onLogout}>Sign Out</button>
-        </div>
-      </aside>
-
-      <main className="admin-main">
-        <div className="admin-topbar">
-          <h2 style={{ margin: 0 }}>
-            {tab === 'deliveries' ? 'Assigned Deliveries' : tab === 'earnings' ? 'Earnings Dashboard' : 'Rider Profile & Bank'}
-          </h2>
-          {toast && <span className="admin-toast">{toast}</span>}
-        </div>
-        {error && <div className="error-banner">{error}</div>}
-
-        {data && (
-          <div className="kpi-grid">
-            <div className="kpi-card"><span>Active Deliveries</span><strong>{data.stats.assignedCount}</strong></div>
-            <div className="kpi-card"><span>Delayed (&gt;30m)</span><strong style={{ color: 'var(--nonveg)' }}>{data.orders.filter((o) => o.status !== 'Delivered' && o.status !== 'Cancelled' && (Date.now() - new Date(o.createdAt).getTime()) > 30 * 60 * 1000).length}</strong></div>
-            <div className="kpi-card"><span>Completed</span><strong>{data.stats.completedCount}</strong></div>
-            <div className="kpi-card"><span>Total Earnings</span><strong>₹{data.stats.earnings}</strong></div>
-            <div className="kpi-card"><span>Availability</span><strong>{data.partner?.status || 'Available'}</strong></div>
-          </div>
-        )}
-
-        {tab === 'deliveries' && data && (
-          <>
-            {data.availableOrders?.length > 0 && (
-              <div className="admin-card table-wrap" style={{ marginBottom: 18, borderColor: 'var(--veg)' }}>
-                <h4 style={{ color: 'var(--veg)' }}>🟢 Available Orders (Self-Accept)</h4>
-                <table className="admin-table">
-                  <thead>
-                    <tr><th>Order #</th><th>Customer &amp; Address</th><th>Items</th><th>Amount</th><th>Action</th></tr>
-                  </thead>
-                  <tbody>
-                    {data.availableOrders.map((o) => (
-                      <tr key={o._id}>
-                        <td><strong>#{o.orderNumber}</strong></td>
-                        <td>
-                          <div>{o.customerInfo?.name} ({o.customerInfo?.phone})</div>
-                          <small style={{ color: 'var(--ink-muted)' }}>{o.customerInfo?.address}, {o.customerInfo?.city}</small>
-                        </td>
-                        <td style={{ fontSize: 12, maxWidth: 200 }}>
-                          {o.items?.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
-                        </td>
-                        <td><strong>₹{o.total}</strong> ({o.paymentMethod})</td>
-                        <td>
-                          <button
-                            className="btn btn-primary btn-sm"
-                            onClick={() =>
-                              api.deliveryAcceptOrder(o._id)
-                                .then((res) => {
-                                  notify(`Accepted #${o.orderNumber}`);
-                                  setAcceptedPopup(res.order || o);
-                                  load();
-                                })
-                                .catch((e) => setError(e.message))
-                            }
-                          >
-                            Accept Order
-                          </button>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+      </section>
+      <aside className={'rider-sheet' + (expanded ? ' expanded' : '') + (tab === 'deliveries' && available.length ? ' incoming' : '')}>
+        <button className="rider-drag" aria-label="Resize dashboard" aria-expanded={expanded}
+          onPointerDown={e => { drag.current = e.clientY; e.currentTarget.setPointerCapture(e.pointerId); }}
+          onPointerUp={e => { const diff = e.clientY - drag.current; setExpanded(Math.abs(diff) < 10 ? !expanded : diff < 0); }}
+          onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') setExpanded(!expanded); }}><i /></button>
+        <div className="rider-inner">
+          {toast && <div className="rider-alert" role="status">{toast}</div>}
+          {(error || actionError) && <div role="alert" className="error-banner">{actionError || error} <button onClick={load}>Retry</button></div>}
+          {!data ? <div className="rider-skeleton" aria-label="Loading deliveries" /> : <>
+            <div className="rider-line"><h1>{tab === 'deliveries' ? 'Hi, ' + data.partner.name.split(' ')[0] :
+              tab === 'alerts' ? 'Notifications' : tabs.find(item => item[0] === tab)[1]}</h1>
+              <small>{data.config.radiusKm} km radius</small>
+            </div>
+            {['deliveries','earnings'].includes(tab) && <div className="rider-kpis">
+              <span>Today’s earnings<b>₹{metrics.todayEarnings}</b></span>
+              <span>Delivered today<b>{metrics.todayCount}</b></span>
+            </div>}
+            {tab === 'deliveries' && <>
+              {active.length > 0 && <Trips list={active} open={open} />}
+              <h2>Available orders · Self-accept</h2>
+              {available.map(item => <Offer key={item.offerId} {...{ item, now, busy, accept, decline, open }} />)}
+              {!available.length && <p className="rider-empty">{active.length ? 'Complete your current delivery to receive more orders.' :
+                joining ? 'Waiting for a fresh location to go online.' :
+                !online ? gpsError ? 'You are offline. Check location access, then tap Go online.' :
+                  'Go online to receive nearby orders.' : !point || !data.eligible ?
+                  'Waiting for a recent GPS fix.' : 'Listening for orders ready for pickup within ' + data.config.radiusKm + ' km.'}</p>}
+            </>}
+            {tab === 'active' && <Trips open={open} list={active} empty="Your accepted deliveries will appear here." />}
+            {tab === 'history' && <Trips open={open} list={completed} empty="No completed deliveries yet." />}
+            {tab === 'alerts' && (alerts.length ? alerts.map((alert, i) => <p className="rider-alert" key={i}>{alert}</p>) :
+              <p className="rider-empty">No new notifications this session.</p>)}
+            {tab === 'earnings' && <>
+              <div className="rider-kpis">
+                <span>Total earnings<b>₹{metrics.earnings}</b></span><span>Completed<b>{metrics.completedCount}</b></span>
+                <span>Distance recorded<b>{metrics.distanceKm.toFixed(1)} km</b></span>
+                <span>Acceptance rate<b>{metrics.acceptanceRate == null ? '—' : metrics.acceptanceRate + '%'}</b></span>
               </div>
-            )}
-
-            {data.orders.some((o) => o.status !== 'Delivered' && o.status !== 'Cancelled' && (Date.now() - new Date(o.createdAt).getTime()) > 30 * 60 * 1000) && (
-              <div className="admin-card table-wrap" style={{ marginBottom: 18, borderColor: 'var(--nonveg)' }}>
-                <h4 style={{ color: 'var(--nonveg)' }}>⚠️ Delayed Orders (&gt;30 mins)</h4>
-                <table className="admin-table">
-                  <thead>
-                    <tr><th>Order #</th><th>Customer &amp; Address</th><th>Elapsed</th><th>Status</th></tr>
-                  </thead>
-                  <tbody>
-                    {data.orders
-                      .filter((o) => o.status !== 'Delivered' && o.status !== 'Cancelled' && (Date.now() - new Date(o.createdAt).getTime()) > 30 * 60 * 1000)
-                      .map((o) => (
-                        <tr key={o._id}>
-                          <td>
-                            <button
-                              type="button"
-                              onClick={() => { setOtpRequested(false); setOtpInput(''); setAcceptedPopup(o); }}
-                              style={{ background: 'none', border: 'none', color: 'var(--accent)', fontWeight: 700, cursor: 'pointer', padding: 0 }}
-                            >
-                              #{o.orderNumber}
-                            </button>
-                          </td>
-                          <td>{o.customerInfo?.name} · {o.customerInfo?.address}</td>
-                          <td style={{ color: 'var(--nonveg)', fontWeight: 700 }}>
-                            {Math.floor((Date.now() - new Date(o.createdAt).getTime()) / 60000)} min ago
-                          </td>
-                          <td><span className="status-pill">{o.deliveryStatus || o.status}</span></td>
-                        </tr>
-                      ))}
-                  </tbody>
-                </table>
+              {data.partner.adjustments?.map(a => <p key={a._id}>{a.reason} · ₹{a.amount}</p>)}
+              <Trips open={open} list={completed} empty="Your payouts will appear here." />
+            </>}
+            {tab === 'profile' && profile && <>
+              <div className="rider-line">
+                {profile.profileImage && <img src={profile.profileImage} alt="" />}
+                <span>{profile.vehicleType} · {profile.vehicleNumber}</span>
               </div>
-            )}
-
-            <div className="admin-card table-wrap">
-              <h4>Recent &amp; Assigned Deliveries</h4>
-            <table className="admin-table">
-              <thead>
-                <tr><th>Order #</th><th>Customer &amp; Delivery Address</th><th>Items</th><th>Amount</th><th>Delivery Status</th><th>Update Step</th></tr>
-              </thead>
-              <tbody>
-                {data.orders.filter((o) => o.status !== 'Delivered' && o.status !== 'Cancelled').map((o) => (
-                  <tr key={o._id}>
-                    <td>
-                      <button
-                        type="button"
-                        onClick={() => { setOtpRequested(false); setOtpInput(''); setAcceptedPopup(o); }}
-                        style={{ background: 'none', border: 'none', color: 'var(--accent)', fontWeight: 700, cursor: 'pointer', padding: 0 }}
-                      >
-                        #{o.orderNumber}
-                      </button>
-                    </td>
-                    <td>
-                      <div>{o.customerInfo?.name} ({o.customerInfo?.phone})</div>
-                      <small style={{ color: 'var(--ink-muted)' }}>{o.customerInfo?.address}, {o.customerInfo?.city}</small>
-                    </td>
-                    <td style={{ fontSize: 12, maxWidth: 200 }}>
-                      {o.items?.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
-                    </td>
-                    <td>₹{o.total} ({o.paymentMethod})</td>
-                    <td><span className="status-pill">{o.deliveryStatus || 'Pending Assignment'}</span></td>
-                    <td>
-                      <select
-                        value={o.deliveryStatus || 'Pending Assignment'}
-                        onChange={(e) => handleStatus(o._id, e.target.value)}
-                      >
-                        <option value="Pending Assignment">Pending Assignment</option>
-                        {DELIVERY_STEPS.map((s) => (
-                          <option key={s} value={s}>{s}</option>
-                        ))}
-                        <option value="Rejected">Reject</option>
-                      </select>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-          </>
-        )}
-
-        {tab === 'earnings' && data && (
-          <div className="admin-card table-wrap">
-            <h4>Completed Delivery History</h4>
-            <table className="admin-table">
-              <thead><tr><th>Order #</th><th>Customer</th><th>Payout</th><th>Status</th></tr></thead>
-              <tbody>
-                {data.orders.filter((o) => o.status === 'Delivered').map((o) => (
-                  <tr key={o._id}>
-                    <td>#{o.orderNumber}</td>
-                    <td>{o.customerInfo?.name}</td>
-                    <td><strong>₹60</strong></td>
-                    <td><span className="status-pill">Delivered</span></td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-
-        {tab === 'profile' && profile && (
-          <form className="admin-card admin-form-grid" onSubmit={handleSaveProfile}>
+              {practice ? <p className="rider-empty">Temporary test account. No real orders, payments or bank details.</p> :
+              <form className="admin-card admin-form-grid" onSubmit={handleSaveProfile}>
             <h4 style={{ gridColumn: '1 / -1', margin: 0 }}>Rider Profile & Bank Account</h4>
             <input required placeholder="Full Name" value={profile.name || ''} onChange={(e) => setProfile({ ...profile, name: e.target.value })} />
             <input required placeholder="Phone" value={profile.phone || ''} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} />
             <input placeholder="Zone" value={profile.zone || ''} onChange={(e) => setProfile({ ...profile, zone: e.target.value })} />
-            <input placeholder="Profile Image URL" value={profile.profileImage || ''} onChange={(e) => setProfile({ ...profile, profileImage: e.target.value })} />
+
             <input placeholder="Account Holder Name" value={profile.bankDetails?.accountHolder || ''} onChange={(e) => setProfile({ ...profile, bankDetails: { ...profile.bankDetails, accountHolder: e.target.value } })} />
             <input placeholder="Bank Account Number" value={profile.bankDetails?.accountNumber || ''} onChange={(e) => setProfile({ ...profile, bankDetails: { ...profile.bankDetails, accountNumber: e.target.value } })} />
             <input placeholder="IFSC Code" value={profile.bankDetails?.ifscCode || ''} onChange={(e) => setProfile({ ...profile, bankDetails: { ...profile.bankDetails, ifscCode: e.target.value } })} />
             <input placeholder="Bank Name" value={profile.bankDetails?.bankName || ''} onChange={(e) => setProfile({ ...profile, bankDetails: { ...profile.bankDetails, bankName: e.target.value } })} />
             <button type="submit" className="btn btn-primary">Save Details</button>
-          </form>
-        )}
-      </main>
-      {acceptedPopup && (
-        <div className="overlay center" onClick={() => { setAcceptedPopup(null); setOtpRequested(false); setOtpInput(''); }}>
-          <div className="modal" onClick={(e) => e.stopPropagation()} style={{ maxWidth: 480 }}>
-            <div className="modal-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                <div className="brand-mark" style={{ width: 44, height: 44, fontSize: 18 }}>
-                  {acceptedPopup.customerInfo?.name?.[0]?.toUpperCase() || 'C'}
-                </div>
-                <div>
-                  <h3 style={{ margin: 0 }}>{acceptedPopup.customerInfo?.name}</h3>
-                  <small style={{ color: 'var(--ink-muted)' }}>
-                    Order #{acceptedPopup.orderNumber} · 📞 {acceptedPopup.customerInfo?.phone}
-                  </small>
-                </div>
+          </form>}
+              <div className="rider-line">
+                {!practice && <button className="rider-secondary" onClick={() => leave(onClose)}>Storefront</button>}
+                <button className="rider-secondary" onClick={() => leave(onLogout)}>Sign out</button>
               </div>
-              <button className="close-btn" onClick={() => { setAcceptedPopup(null); setOtpRequested(false); setOtpInput(''); }}>×</button>
-            </div>
-
-            <div className="order-card" style={{ marginBottom: 12 }}>
-              <div style={{ fontSize: 13, marginBottom: 6 }}>
-                <strong>📍 Drop Location:</strong> {acceptedPopup.customerInfo?.address}, {acceptedPopup.customerInfo?.city}
-              </div>
-              <div style={{ fontSize: 13 }}>
-                <strong>🍲 Items:</strong> {acceptedPopup.items?.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
-              </div>
-            </div>
-
-            {showRouteMap && import.meta.env.VITE_GOOGLE_MAPS_API_KEY && (
-              <div
-                style={{
-                  position: 'fixed',
-                  inset: 0,
-                  zIndex: 80,
-                  background: 'var(--bg)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                }}
-              >
-                <div
-                  style={{
-                    padding: '12px 16px',
-                    background: '#0f5132',
-                    color: '#fff',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 10,
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: 12, opacity: 0.85 }}>
-                      {rideStarted ? '🛵 Two-Wheeler Ride Started · Live Navigation' : 'Your location → Drop'}
-                    </div>
-                    <div style={{ fontWeight: 700, fontSize: 14 }}>
-                      📍 {acceptedPopup.customerInfo?.address}, {acceptedPopup.customerInfo?.city}
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    className="close-btn"
-                    style={{ background: '#fff', color: '#111' }}
-                    onClick={() => setShowRouteMap(false)}
-                  >
-                    ×
-                  </button>
-                </div>
-
-                <div style={{ flex: 1, position: 'relative' }}>
-                  <iframe
-                    title="Full-Screen Live Route Directions"
-                    width="100%"
-                    height="100%"
-                    style={{ border: 0 }}
-                    loading="lazy"
-                    src={`https://www.google.com/maps/embed/v1/directions?key=${import.meta.env.VITE_GOOGLE_MAPS_API_KEY}&origin=${encodeURIComponent(
-                      acceptedPopup.riderLocation?.lat
-                        ? `${acceptedPopup.riderLocation.lat},${acceptedPopup.riderLocation.lng}`
-                        : `${acceptedPopup.customerInfo?.city || 'Tiruppur'}`
-                    )}&destination=${encodeURIComponent(
-                      `${acceptedPopup.customerInfo?.address || ''}, ${acceptedPopup.customerInfo?.city || ''}`
-                    )}&mode=driving`}
-                  />
-                </div>
-
-                <div
-                  style={{
-                    padding: '14px 16px',
-                    background: 'var(--surface)',
-                    borderTop: '1px solid var(--border)',
-                    display: 'flex',
-                    justifyContent: 'space-between',
-                    alignItems: 'center',
-                    gap: 10,
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div>
-                    <div style={{ fontWeight: 700, fontSize: 15 }}>🛵 Two-wheeler · #{acceptedPopup.orderNumber}</div>
-                    <div style={{ fontSize: 12.5, color: 'var(--ink-muted)' }}>
-                      {acceptedPopup.customerInfo?.name} · {acceptedPopup.customerInfo?.phone}
-                    </div>
-                  </div>
-                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      onClick={() => {
-                        setRideStarted(true);
-                        api.deliveryUpdateOrder(acceptedPopup._id, 'On the Way').catch(() => {});
-                        notify('Two-wheeler ride started in-app!');
-                      }}
-                    >
-                      {rideStarted ? '🛵 Riding Live...' : '🛵 Start'}
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      onClick={() => {
-                        if (navigator.geolocation) {
-                          navigator.geolocation.getCurrentPosition((pos) => {
-                            setAcceptedPopup((prev) =>
-                              prev
-                                ? { ...prev, riderLocation: { lat: pos.coords.latitude, lng: pos.coords.longitude } }
-                                : prev
-                            );
-                          });
-                        }
-                      }}
-                    >
-                      ⌖ Re-center
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      style={{ background: 'var(--veg)' }}
-                      onClick={async () => {
-                        setShowRouteMap(false);
-                        setRideStarted(false);
-                        await api.deliveryUpdateOrder(acceptedPopup._id, 'On the Way');
-                        setOtpRequested(true);
-                      }}
-                    >
-                      ✅ Reached
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-ghost"
-                      style={{ color: 'var(--nonveg)', borderColor: 'var(--nonveg)' }}
-                      onClick={async () => {
-                        const reason = window.prompt('Enter reason for cancelling this ride:');
-                        if (!reason || !reason.trim()) return;
-                        try {
-                          await api.deliveryRejectOrder(acceptedPopup._id, reason.trim());
-                          notify(`Ride cancelled for #${acceptedPopup.orderNumber}.`);
-                          setShowRouteMap(false);
-                          setRideStarted(false);
-                          setAcceptedPopup(null);
-                          load();
-                        } catch (err) {
-                          setError(err.message);
-                        }
-                      }}
-                    >
-                      ❌ Cancel Ride
-                    </button>
-                  </div>
-                </div>
-              </div>
-            )}
-
-            {otpRequested && (
-              <div className="form-group" style={{ marginBottom: 12 }}>
-                <div className="success-banner">4-digit OTP emailed to customer! Enter it below:</div>
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <input
-                    placeholder="Enter 4-digit OTP"
-                    value={otpInput}
-                    onChange={(e) => setOtpInput(e.target.value)}
-                  />
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={async () => {
-                      try {
-                        await api.deliveryUpdateOrder(acceptedPopup._id, 'Delivered', otpInput.trim());
-                        notify(`Order #${acceptedPopup.orderNumber} Delivered!`);
-                        setAcceptedPopup(null);
-                        setOtpRequested(false);
-                        setOtpInput('');
-                        load();
-                      } catch (err) {
-                        setError(err.message);
-                      }
-                    }}
-                  >
-                    Verify & Complete
-                  </button>
-                </div>
-              </div>
-            )}
-
-            <button
-              type="button"
-              className="btn btn-primary"
-              style={{ width: '100%', justifyContent: 'center', marginBottom: 10 }}
-              onClick={() => {
-                setShowRouteMap((prev) => !prev);
-                if (navigator.geolocation) {
-                  navigator.geolocation.getCurrentPosition(
-                    (pos) => {
-                      setAcceptedPopup((prev) =>
-                        prev
-                          ? { ...prev, riderLocation: { lat: pos.coords.latitude, lng: pos.coords.longitude } }
-                          : prev
-                      );
-                    },
-                    () => {}
-                  );
-                }
-              }}
-            >
-              {showRouteMap ? '🗺️ Hide Direction' : '🧭 Start Direction'}
-            </button>
-
-            <div style={{ display: 'flex', gap: 10 }}>
-              <button
-                type="button"
-                className="btn btn-primary"
-                style={{ flex: 1, justifyContent: 'center', background: 'var(--veg)' }}
-                onClick={async () => {
-                  try {
-                    await api.deliveryUpdateOrder(acceptedPopup._id, 'On the Way');
-                    setOtpRequested(true);
-                  } catch (err) {
-                    setError(err.message);
-                  }
-                }}
-              >
-                ✅ Reached
-              </button>
-              <button
-                type="button"
-                className="btn btn-ghost"
-                style={{ flex: 1, justifyContent: 'center', color: 'var(--nonveg)', borderColor: 'var(--nonveg)' }}
-                onClick={async () => {
-                  const reason = window.prompt('Enter reason for rejecting this delivery:');
-                  if (!reason || !reason.trim()) return;
-                  try {
-                    await api.deliveryRejectOrder(acceptedPopup._id, reason.trim());
-                    notify(`Order #${acceptedPopup.orderNumber} passed to next rider.`);
-                    setAcceptedPopup(null);
-                    setOtpRequested(false);
-                    setOtpInput('');
-                    load();
-                  } catch (err) {
-                    setError(err.message);
-                  }
-                }}
-              >
-                ❌ Reject
-              </button>
-            </div>
-          </div>
+            </>}
+          </>}
         </div>
+      </aside>
+      <nav className="rider-tabs">{tabs.map(([key,title,Icon]) => <button key={key} aria-pressed={tab === key}
+        onClick={() => { setTab(key); setExpanded(key !== 'deliveries'); }}><Icon />{title}</button>)}</nav>
+      {selected && (
+        <Suspense fallback={<div className="overlay center" role="status">Opening order…</div>}>
+          <OrderNavigation key={selected._id + (isDrop(selected) ? '-delivery' : '-pickup')}
+            order={selected} drop={isDrop(selected)} available={Boolean(offer)} location={location} practice={practice}
+            onClose={() => open(null)} onAccept={() => accept(selected)} onAdvance={advance} onRequestPin={requestDestination}
+            onReject={() => offer ? decline(offer) : reject()} onReport={report} busy={busy} error={actionError} />
+        </Suspense>
       )}
-    </div>
+    </main>
   );
 }

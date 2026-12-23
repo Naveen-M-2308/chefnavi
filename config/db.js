@@ -12,15 +12,15 @@ async function connectDB() {
 
   try {
     await mongoose.connect(uri, { serverSelectionTimeoutMS: 3000 });
-    console.log(`[CHEFNAVI DB] Connected to MongoDB: ${uri}`);
+    console.log('[CHEFNAVI DB] Connected to MongoDB');
     return { mode: 'external', uri };
   } catch (err) {
-    if (process.env.USE_IN_MEMORY_FALLBACK !== 'true') {
-      console.error('[CHEFNAVI DB] MongoDB connection failed:', err.message);
+    if (process.env.NODE_ENV === 'production' || process.env.USE_IN_MEMORY_FALLBACK !== 'true') {
+      console.error('[CHEFNAVI DB] MongoDB connection failed:', err.name);
       throw err;
     }
 
-    console.warn(`[CHEFNAVI DB] Could not reach ${uri} (${err.message}). Starting in-memory MongoDB...`);
+    console.warn('[CHEFNAVI DB] Database unavailable. Starting in-memory MongoDB…');
     const { MongoMemoryServer } = require('mongodb-memory-server');
     memoryServer = await MongoMemoryServer.create();
     const memUri = memoryServer.getUri();

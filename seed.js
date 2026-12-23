@@ -313,6 +313,14 @@ async function seedDatabase({ closeAfter = false } = {}) {
     console.log('[CHEFNAVI Seed] Inserted restaurants.');
   }
 
+  const sampleRestaurant = await Restaurant.findOne({ branchCode: 'CN-IND-01' });
+  if (sampleRestaurant) {
+    await Dish.updateMany(
+      { slug: { $in: SAMPLE_DISHES.map((dish) => dish.slug) }, restaurant: null },
+      { $set: { restaurant: sampleRestaurant._id } }
+    );
+  }
+
   if ((await DeliveryPartner.countDocuments()) === 0) {
     await DeliveryPartner.insertMany([
       { name: 'Karthik Rao', phone: '+91 98450 11223', vehicleType: 'EV', vehicleNumber: 'KA-03-EV-4412', zone: 'Indiranagar', status: 'Available', completedDeliveries: 148 },

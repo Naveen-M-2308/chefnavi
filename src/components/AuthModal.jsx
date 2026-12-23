@@ -8,9 +8,9 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [adminCode, setAdminCode] = useState(null);
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
-  const [devOtpHint, setDevOtpHint] = useState('');
   const [phone, setPhone] = useState('');
   const [address, setAddress] = useState('');
   const [error, setError] = useState('');
@@ -32,7 +32,6 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
           setLoading(true);
           try {
             const data = await api.googleLogin(response.credential);
-            localStorage.setItem('chefnavi_token', data.token);
             onAuthSuccess(data.user);
             onClose();
           } catch (err) {
@@ -60,34 +59,7 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
           initGoogle();
         }
       }, 200);
-      async function handleSendEmailOtp() {
-    setError('');
-    try {
-      const res = await api.sendEmailOtp(email, 'customer');
-      setOtpSent(true);
-      setDevOtpHint(res.devOtp || '');
-    } catch (err) {
-      setError(err.message);
-    }
-  }
-
-  async function handleVerifyEmailOtp(e) {
-    e.preventDefault();
-    setError('');
-    setLoading(true);
-    try {
-      const data = await api.verifyEmailOtp({ email, otp, role: 'customer', name });
-      localStorage.setItem('chefnavi_token', data.token);
-      onAuthSuccess(data.user);
-      onClose();
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  return () => clearInterval(timer);
+      return () => clearInterval(timer);
     }
   }, [isOpen, onAuthSuccess, onClose]);
 
@@ -100,9 +72,10 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
     try {
       const data =
         mode === 'login'
-          ? await api.login({ email, password })
+          ? await api.login({ email, password, adminCode })
           : await api.register({ name, email, password, phone, address });
-      localStorage.setItem('chefnavi_token', data.token);
+      if (data.adminCodeRequired) return setAdminCode('');
+      setAdminCode(null);
       onAuthSuccess(data.user);
       onClose();
     } catch (err) {
@@ -115,9 +88,8 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
   async function handleSendEmailOtp() {
     setError('');
     try {
-      const res = await api.sendEmailOtp(email, 'customer');
+      await api.sendEmailOtp(email, 'customer');
       setOtpSent(true);
-      setDevOtpHint(res.devOtp || '');
     } catch (err) {
       setError(err.message);
     }
@@ -129,7 +101,6 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
     setLoading(true);
     try {
       const data = await api.verifyEmailOtp({ email, otp, role: 'customer', name });
-      localStorage.setItem('chefnavi_token', data.token);
       onAuthSuccess(data.user);
       onClose();
     } catch (err) {
@@ -270,6 +241,13 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
             </div>
           </div>
 
+          {mode === 'login' && adminCode !== null && <div className="form-group">
+            <label>Administrator code sent by email
+              <input required autoComplete="one-time-code" inputMode="numeric" pattern="[0-9]{6}" maxLength={6}
+                value={adminCode} onChange={e => setAdminCode(e.target.value)} />
+            </label>
+            <button className="btn btn-ghost" type="button" onClick={() => setAdminCode(null)}>Start again</button>
+          </div>}
           {mode === 'register' && (
             <>
               <div className="form-group">

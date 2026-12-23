@@ -8,7 +8,6 @@ import OrdersModal from './components/OrdersModal';
 import DishModal from './components/DishModal';
 import Footer from './components/Footer';
 import AdminPanel from './components/AdminPanel';
-import AdminLogin from './components/AdminLogin';
 import RestaurantDashboard from './components/RestaurantDashboard';
 import DeliveryDashboard from './components/DeliveryDashboard';
 import PartnerPortalModal from './components/PartnerPortalModal';
@@ -72,13 +71,14 @@ export default function App() {
   }, [cart]);
 
   useEffect(() => {
-    const token = localStorage.getItem('chefnavi_token');
-    if (token) {
-      api
-        .me()
-        .then((res) => setUser(res.user))
-        .catch(() => localStorage.removeItem('chefnavi_token'));
-    }
+    let active = true;
+    api.session().then(({ user }) => {
+      if (!active || !user) return;
+      setUser(user);
+      if (user.role === 'delivery') setRoleView('delivery');
+      if (user.role === 'admin') setAdminOpen(true);
+    }).catch(() => setError('Unable to restore session. Reconnect and reload.'));
+    return () => { active = false; };
   }, []);
 
   useEffect(() => {
@@ -147,8 +147,29 @@ export default function App() {
     );
   }
 
-  function handleLogout() {
-    localStorage.removeItem('chefnavi_token');
+  useEffect(() => {
+    function expire() {
+      clearSession();
+      setError('Session expired. Please sign in again.');
+    }
+    window.addEventListener('session-expired', expire);
+    return () => window.removeEventListener('session-expired', expire);
+  }, []);
+
+  async function handleLogout(all = false) {
+    try { await api.logout(all === true); }
+    catch (err) {
+      if (!/expired|Authentication required/i.test(err.message)) {
+        window.alert('Could not sign out. Reconnect and try again.');
+        return;
+      }
+    }
+    clearSession();
+  }
+
+  function clearSession() {
+    setLatestOrder(null);
+    setOrdersOpen(false);
     setUser(null);
     setAdminOpen(false);
     setRoleView(null);
@@ -246,6 +267,15 @@ export default function App() {
         onOpenPartner={() => setPartnerOpen(true)}
         onOpenRoleDashboard={() => setRoleView(user?.role)}
         onOpenProfile={() => setProfileOpen(true)}
+      />
+
+      <OrdersModal
+        key={'orders-' + (user?.id || 'guest')}
+        isOpen={ordersOpen}
+        onOpen={() => setOrdersOpen(true)}
+        onClose={() => setOrdersOpen(false)}
+        user={user}
+        latestOrder={latestOrder}
       />
 
       <section className="hero">
@@ -452,6 +482,7 @@ export default function App() {
       </main>
 
       <CartDrawer
+        key={user?.id || 'guest'}
         isOpen={cartOpen}
         onClose={() => setCartOpen(false)}
         items={cart}
@@ -471,13 +502,6 @@ export default function App() {
             setAdminOpen(true);
           }
         }}
-      />
-
-      <OrdersModal
-        isOpen={ordersOpen}
-        onClose={() => setOrdersOpen(false)}
-        user={user}
-        latestOrder={latestOrder}
       />
 
       {orderSuccessPopup && (

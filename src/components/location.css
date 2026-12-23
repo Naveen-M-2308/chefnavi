@@ -1,0 +1,70 @@
+.address-picker { display:grid; gap:10px; margin:14px 0; font-size:14px; }
+.address-picker input:not([type=checkbox]) { width:100%; padding:10px; color:var(--ink); border-radius:10px; border:1px solid var(--border); background:var(--bg); }
+.address-picker input[type=checkbox] { width:auto; }
+.address-picker small { color:var(--ink-muted); }
+.place-result { padding:10px; background:var(--accent-soft); text-align:left; border-radius:8px; cursor:pointer; }
+.pin-preview { font-size:14px; line-height:1.5; overflow-wrap:anywhere; }
+.entrance-layer { position:absolute; z-index:401; right:12px; top:12px; background:white; color:#18324b; border:0; padding:10px 15px; border-radius:20px; box-shadow:0 2px 7px #0002; cursor:pointer; }
+.entrance-dialog .entrance-canvas { position:relative; flex:1; display:flex; min-height:170px; }
+.entrance-dialog .entrance-canvas .delivery-pin-map { height:100%; }
+.address-fields { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+.address-fields label { min-width:0; font-size:12px; }
+.delivery-pin-map { height:230px; width:100%; border-radius:16px; isolation:isolate; z-index:0; }
+.delivery-pin-map img { max-width:none; }
+.pickup-dot,.rider-dot { background:#ee5918; border-radius:50%; border:3px solid white; box-shadow:0 0 0 7px #ff793543,0 2px 5px #0005; }
+.rider-dot { background:#1767f4; box-shadow:0 0 0 9px #306de52e,0 2px 5px #0004; }
+.entrance-row { display:flex; gap:8px; align-items:center; justify-content:space-between; flex-wrap:wrap; }
+.address-picker .pin-confirmed { color:var(--veg); font-weight:600; }
+.address-picker .address-fields input { display:block; margin-top:4px; font-size:14px; }
+.address-fields label:nth-last-child(-n+2) { grid-column:1/-1; }
+.entrance-dialog {
+  padding:0; border:0; margin:auto; color:var(--ink); background:var(--surface);
+  width:min(730px,100vw); max-width:100vw; height:min(830px,94dvh); max-height:100dvh;
+  border-radius:20px; box-shadow:0 12px 48px #00182b55;
+}
+.entrance-dialog[open] { display:flex; flex-direction:column; overscroll-behavior:contain; }
+.entrance-dialog::backdrop { background:#0e2238ae; }
+.entrance-top,.entrance-bottom { display:grid; gap:10px; padding:14px 18px; }
+.entrance-top { position:relative; z-index:2; }
+.entrance-row strong { font-size:17px; }
+.entrance-search { display:flex; gap:8px; }
+.entrance-search input { min-width:0; flex:1; font-size:16px; padding:10px; color:var(--ink); background:var(--bg); border-radius:10px; border:1px solid var(--border); }
+.entrance-search .btn { padding:10px 16px; font-size:20px; }
+.entrance-results { display:grid; position:absolute; inset:calc(100% - 6px) 16px auto; max-height:30dvh; overflow:auto; background:var(--surface); box-shadow:var(--shadow-md); border-radius:10px; }
+.entrance-results button { border:0; padding:14px; text-align:left; color:var(--ink); background:var(--surface); border-bottom:1px solid var(--border); cursor:pointer; }
+.entrance-results button:hover,.entrance-results button:focus-visible { background:var(--accent-soft); }
+.entrance-dialog .delivery-pin-map { flex:1; min-height:170px; border-radius:0; background:#dce9e9; }
+.entrance-dialog .pickup-dot { background:none; border:none; box-shadow:none; filter:drop-shadow(0 2px 2px #0005); }
+.entrance-dialog .pickup-dot svg { width:100%; height:100%; pointer-events:none; }
+.entrance-dialog, .entrance-results button { background:#fff; }
+html.dark .entrance-dialog, html.dark .entrance-results button { background:#1b1b22; }
+.entrance-dialog .entrance-row span { display:inline-flex; align-items:center; gap:4px; font-variant-numeric:tabular-nums; }
+.entrance-dialog .entrance-row span svg { color:#d93025; font-size:18px; }
+.entrance-dialog .entrance-bottom { gap:8px; }
+.address-picker .address-fields label:has(input[name=street]) { grid-column:1/-1; }
+.address-picker .address-fields label:has(input[name=postalCode]) { grid-column:1/-1; }
+.entrance-bottom { border-top:1px solid var(--border); font-size:14px; padding-bottom:max(16px,env(safe-area-inset-bottom)); }
+.entrance-bottom .btn { justify-content:center; min-height:42px; }
+.entrance-bottom .btn:disabled { opacity:.5; cursor:default; }
+.entrance-bottom small { color:var(--ink-muted); font-size:13px; }
+.entrance-address { max-height:58px; overflow:auto; }
+.pin-reminder { background:var(--accent-soft); padding:10px 14px; display:flex; align-items:center; justify-content:center; gap:10px; flex-wrap:wrap; font-size:14px; }
+.pin-wait { padding:18px; text-align:center; }
+.drawer .pin-needed { color:var(--nonveg); font-size:13px; margin-top:8px; display:block; }
+@media(max-width:650px) {
+  .entrance-dialog { width:100%; height:100dvh; border-radius:0; }
+  .entrance-top,.entrance-bottom { padding-inline:12px; gap:7px; }
+  .entrance-row { font-size:13px; }
+  .address-picker .address-fields input { font-size:16px; }
+  .drawer { max-height:100dvh; }
+  .drawer-body { min-height:0; }
+  .drawer .drawer-footer { padding:10px 14px max(12px,env(safe-area-inset-bottom)); }
+  .drawer .drawer-footer .btn { min-height:42px; }
+  .navbar .nav-inner { padding-inline:10px; gap:6px; }
+  .navbar .nav-actions { flex-shrink:1; gap:5px; min-width:0; }
+  .navbar .nav-actions .btn { padding-inline:8px; min-width:0; overflow:hidden; }
+  .navbar .nav-actions [aria-label=Cart] { flex-shrink:0; }
+}
+@media(max-width:450px) {
+  .navbar .brand-text { display:none; }
+}

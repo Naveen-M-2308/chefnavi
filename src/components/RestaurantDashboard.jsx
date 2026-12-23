@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
+import { useDeliveryEvents } from '../useDeliveryEvents';
+import EntranceMap, { entrance } from './EntranceMap';
 
 const TABS = [
   { id: 'dashboard', label: 'Dashboard', icon: '📊' },
@@ -14,6 +16,8 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
   const [dishes, setDishes] = useState([]);
   const [orders, setOrders] = useState([]);
   const [profile, setProfile] = useState(null);
+  const [findingPickup, setFindingPickup] = useState(false);
+  const [pickupMap, setPickupMap] = useState(false);
   const [dishForm, setDishForm] = useState({
     name: '',
     category: 'Signature Bowls',
@@ -55,6 +59,10 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
     loadTab(tab);
   }, [tab]);
 
+  useDeliveryEvents(() => {
+    if (tab === 'orders' || tab === 'dashboard') loadTab(tab);
+  });
+
   async function handleSaveDish(e) {
     e.preventDefault();
     try {
@@ -79,6 +87,28 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
     } catch (err) {
       setError(err.message);
     }
+  }
+
+  function locatePickup() {
+    if (!window.isSecureContext || !navigator.geolocation) {
+      setError('Open the site over HTTPS or localhost to use GPS.');
+      return;
+    }
+    setError('');
+    setFindingPickup(true);
+    navigator.geolocation.getCurrentPosition(
+      ({ coords }) => {
+        const pickupLocation = { lat: coords.latitude, lng: coords.longitude };
+        setProfile(prev => ({ ...prev, pickupLocation }));
+        setFindingPickup(false);
+        notify('Check the pin and save the restaurant profile.');
+      },
+      () => {
+        setFindingPickup(false);
+        setError('Allow location access at the pickup entrance and try again.');
+      },
+      { enableHighAccuracy: true, timeout: 15000 }
+    );
   }
 
   async function handleSaveProfile(e) {
@@ -176,7 +206,28 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
                     <td>{o.customerInfo?.name}<br /><small>{o.customerInfo?.address}</small></td>
                     <td style={{ fontSize: 12 }}>{o.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}</td>
                     <td><strong>₹{o.total}</strong></td>
-                    <td><span className="status-pill">{o.status}</span></td>
+                    <td>
+                      <span className="status-pill">{o.status === 'Out for Delivery' ? o.deliveryStatus === 'Pending Assignment' ? 'Ready for Pickup' : o.deliveryStatus : o.status}</span>
+                      {o.status === 'Out for Delivery' && ['Pending Assignment', 'Order Accepted', 'Going to Restaurant', 'Reached Restaurant'].includes(o.deliveryStatus) && (
+                        <div style={{ marginTop: 6, fontSize: 12 }}>
+                          {o.pickupOtp && <>Pickup OTP: <strong>{o.pickupOtp}</strong><br />Share with the rider at handoff.</>}
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            style={{ display: 'block', marginTop: 6 }}
+                            onClick={async () => {
+                              try {
+                                await api.restaurantRefreshPickupOtp(o._id);
+                                notify('New pickup OTP created. Share the refreshed code with the rider.');
+                                loadTab('orders');
+                              } catch (err) { setError(err.message); }
+                            }}
+                          >
+                            {o.pickupOtp ? 'Refresh Pickup OTP' : 'Create Pickup OTP'}
+                          </button>
+                        </div>
+                      )}
+                    </td>
                     <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                       {o.status === 'Placed' && (
                         <>
@@ -185,7 +236,7 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
                         </>
                       )}
                       {o.status === 'Preparing' && (
-                        <button className="btn btn-primary btn-sm" onClick={() => api.restaurantUpdateOrder(o._id, 'Out for Delivery').then(() => { notify('Ready for pickup'); loadTab('orders'); })}>Ready for Pickup</button>
+                        <button className="btn btn-primary btn-sm" onClick={() => api.restaurantUpdateOrder(o._id, 'Out for Delivery').then(() => { notify('Ready for pickup'); loadTab('orders'); }).catch(e => setError(e.message))}>Ready for Pickup</button>
                       )}
                     </td>
                   </tr>
@@ -244,7 +295,31 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
               <input type="checkbox" checked={profile.isOpen} onChange={(e) => setProfile({ ...profile, isOpen: e.target.checked })} />
               Accepting Orders (Open)
             </label>
-            <button type="submit" className="btn btn-primary">Save Profile</button>
+            <div style={{ gridColumn: '1 / -1', display: 'grid', gap: 8 }}>
+              <strong>Pickup entrance</strong>
+              <small>Set the exact entrance for rider navigation, then save this profile.</small>
+              {Number.isFinite(profile.pickupLocation?.lat) && Number.isFinite(profile.pickupLocation?.lng) && (
+                <span>
+                  {profile.pickupLocation.lat.toFixed(6)}, {profile.pickupLocation.lng.toFixed(6)}
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setProfile({
+                    ...profile, pickupLocation: { lat: null, lng: null },
+                  })}>Clear pin</button>
+                </span>
+              )}
+              <button type="button" className="btn btn-ghost" onClick={locatePickup} disabled={findingPickup}>
+                {findingPickup ? 'Getting location…' : 'Set pickup pin from GPS'}
+              </button>
+              <button type="button" className="btn btn-ghost" disabled={findingPickup} onClick={() => setPickupMap(true)}>
+                Select pickup on map
+              </button>
+              {pickupMap && <EntranceMap pickup value={{ ...profile.pickupLocation, street: profile.address, city: profile.city }}
+                onClose={() => setPickupMap(false)} onConfirm={picked => {
+                  setProfile(old => ({ ...old, pickupLocation: entrance(picked) }));
+                  setPickupMap(false);
+                  notify('Save the restaurant profile to update the pickup entrance.');
+                }} />}
+            </div>
+            <button type="submit" className="btn btn-primary" disabled={findingPickup}>Save Profile</button>
           </form>
         )}
       </main>

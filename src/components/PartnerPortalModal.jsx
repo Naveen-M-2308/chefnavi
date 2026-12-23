@@ -5,6 +5,7 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
   const [role, setRole] = useState('restaurant'); // 'restaurant' | 'delivery'
   const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [error, setError] = useState('');
+  const [notice, setNotice] = useState('');
   const [loading, setLoading] = useState(false);
 
   // Common login & email OTP
@@ -14,7 +15,6 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
   const [emailVerified, setEmailVerified] = useState(false);
-  const [devOtpHint, setDevOtpHint] = useState('');
 
   // Phone
   const [phone, setPhone] = useState('');
@@ -29,20 +29,46 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
   const [riderName, setRiderName] = useState('');
   const [vehicleType, setVehicleType] = useState('EV');
   const [vehicleNumber, setVehicleNumber] = useState('');
-  const [zone, setZone] = useState('Indiranagar');
+  const [zone, setZone] = useState('');
+  const [licence, setLicence] = useState('');
+  const [profileImage, setProfileImage] = useState('');
+  const [city, setCity] = useState('');
 
   if (!isOpen) return null;
+
+  function resetVerification() {
+    setEmailVerified(false);
+    setOtpSent(false);
+    setOtp('');
+    setError('');
+    setNotice('');
+  }
+
+  function selectRole(next) {
+    if (next === role) return;
+    resetVerification();
+    setRole(next);
+  }
+
+  function editEmail(event) {
+    resetVerification();
+    setEmail(event.target.value);
+  }
 
   async function handleLogin(e) {
     e.preventDefault();
     setError('');
     setLoading(true);
     try {
-      const data = await api.login({ email, password });
+      const data = await (role === 'delivery' ? api.riderLogin : api.login)({ email, password, portal: role });
       if (data.user?.role !== role) {
         throw new Error(`This account is not registered as a ${role} partner.`);
       }
-      localStorage.setItem('chefnavi_token', data.token);
+      if (data.pendingApproval) {
+        setMode('login');
+        setNotice(data.message || 'Account created! Waiting for Admin approval before you can access the Partners Portal.');
+        return;
+      }
       onAuthSuccess(data.user);
       onClose();
     } catch (err) {
@@ -59,9 +85,8 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
     }
     setError('');
     try {
-      const res = await api.sendEmailOtp(email.trim(), role);
+      await api.sendEmailOtp(email.trim(), role);
       setOtpSent(true);
-      setDevOtpHint(res.devOtp || '');
     } catch (err) {
       setError(err.message || 'Failed to send Email OTP.');
     }
@@ -70,8 +95,8 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
   async function handleVerifyEmailOtp() {
     setError('');
     try {
-      await api.verifyEmailOtp({ email: email.trim(), otp, role });
-      setEmailVerified(true);
+      const result = await api.verifyEmailOtp({ email: email.trim(), otp, role });
+      setEmailVerified(result.verificationId);
     } catch (err) {
       setError(err.message || 'Invalid Email OTP.');
     }
@@ -90,9 +115,11 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
         role === 'restaurant'
           ? await api.registerRestaurant({
               ownerName,
+              verificationId: emailVerified,
               email,
               password,
               restaurantName,
+              city,
               address,
               phone,
               fssaiNumber,
@@ -104,9 +131,18 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
               phone,
               vehicleType,
               vehicleNumber,
+              drivingLicence: licence,
+              profileImage,
+              verificationId: emailVerified,
               zone,
             });
-      localStorage.setItem('chefnavi_token', data.token);
+      if (data.pendingApproval) {
+        setEmailVerified(false);
+        setOtpSent(false);
+        setMode('login');
+        setNotice(data.message || 'Account created! Waiting for Admin approval before you can access the Partners Portal.');
+        return;
+      }
       onAuthSuccess(data.user);
       onClose();
     } catch (err) {
@@ -128,14 +164,14 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
           <button
             type="button"
             className={`pill ${role === 'restaurant' ? 'active' : ''}`}
-            onClick={() => { setRole('restaurant'); setError(''); }}
+            onClick={() => selectRole('restaurant')}
           >
             🏪 Restaurant Partner
           </button>
           <button
             type="button"
             className={`pill ${role === 'delivery' ? 'active' : ''}`}
-            onClick={() => { setRole('delivery'); setError(''); }}
+            onClick={() => selectRole('delivery')}
           >
             🛵 Delivery Partner
           </button>
@@ -151,12 +187,17 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
         </div>
 
         {error && <div className="error-banner">{error}</div>}
+        {notice && (
+          <div style={{ background: '#FEF3C7', color: '#92400E', border: '1px solid #F59E0B', padding: '10px 12px', borderRadius: 10, fontSize: 13, fontWeight: 600, marginBottom: 12 }}>
+            {notice}
+          </div>
+        )}
 
         {mode === 'login' && (
           <form onSubmit={handleLogin}>
             <div className="form-group">
               <label>Email</label>
-              <input type="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+              <input type="email" required value={email} onChange={editEmail} />
             </div>
             <div className="form-group">
               <label>Password</label>
@@ -200,6 +241,7 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
               <>
                 <div className="form-group"><label>Owner Name</label><input required value={ownerName} onChange={(e) => setOwnerName(e.target.value)} /></div>
                 <div className="form-group"><label>Restaurant Name</label><input required value={restaurantName} onChange={(e) => setRestaurantName(e.target.value)} /></div>
+                <div className="form-group"><label>City</label><input required value={city} onChange={e => setCity(e.target.value)} /></div>
                 <div className="form-group"><label>FSSAI Certificate / License No.</label><input required placeholder="e.g. 11224334000918" value={fssaiNumber} onChange={(e) => setFssaiNumber(e.target.value)} /></div>
                 <div className="form-group"><label>Address</label><input required value={address} onChange={(e) => setAddress(e.target.value)} /></div>
               </>
@@ -213,6 +255,26 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
                 </div>
                 <div className="form-group"><label>Vehicle No.</label><input required placeholder="e.g. KA-03-EV-4412" value={vehicleNumber} onChange={(e) => setVehicleNumber(e.target.value)} /></div>
                 <div className="form-group"><label>Zone</label><input value={zone} onChange={(e) => setZone(e.target.value)} /></div>
+                <label className="form-group">Driving licence number
+                  <input required minLength={5} maxLength={40} value={licence} onChange={e => setLicence(e.target.value)} />
+                </label>
+                <label className="form-group">Profile photo
+                  <input type="file" required accept="image/png,image/jpeg,image/webp" onChange={async event => {
+                    const file = event.target.files[0];
+                    setProfileImage('');
+                    if (!file) return;
+                    try {
+                      const img = await createImageBitmap(file);
+                      const canvas = document.createElement('canvas');
+                      const ratio = Math.min(1, 420 / Math.max(img.width, img.height));
+                      canvas.width = img.width * ratio;
+                      canvas.height = img.height * ratio;
+                      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                      img.close();
+                      setProfileImage(canvas.toDataURL('image/jpeg', 0.83));
+                    } catch { setError('Please choose a readable photo.'); }
+                  }} />
+                </label>
               </>
             )}
 
@@ -227,10 +289,10 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
                 <input
                   type="email"
                   required
-                  disabled={emailVerified}
+                  disabled={Boolean(emailVerified)}
                   placeholder="partner@example.com"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={editEmail}
                   style={{ flex: '1 1 180px', minWidth: 0 }}
                 />
                 {!emailVerified && (
@@ -254,7 +316,9 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
               </div>
             )}
 
-            {emailVerified && <div className="success-banner">✓ Email verified via OTP</div>}
+            {emailVerified && <div className="success-banner">✓ Email verified via OTP
+              <button type="button" className="btn btn-ghost" onClick={resetVerification}>Change email</button>
+            </div>}
 
             <div className="form-group">
               <label>Password (min 8 chars)</label>

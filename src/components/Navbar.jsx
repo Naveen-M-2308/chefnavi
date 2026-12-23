@@ -38,7 +38,6 @@ export default function Navbar({
   onOpenCart,
   user,
   onOpenAuth,
-  onLogout,
   onNavAction,
   theme,
   onToggleTheme,

@@ -1,269 +1,277 @@
 const express = require('express');
 const bcrypt = require('bcryptjs');
-const nodemailer = require('nodemailer');
-const DeliveryPartner = require('../models/DeliveryPartner');
+const crypto = require('crypto');
+const rateLimit = require('express-rate-limit');
+const Partner = require('../models/DeliveryPartner');
 const Order = require('../models/Order');
 const User = require('../models/User');
-const { requireAuth, requireRole, signToken } = require('../middleware/auth');
-const { validateObjectId } = require('../middleware/security');
-
+const Verification = require('../models/OTPVerification');
+const { requireAuth, requireRole, sendSession } = require('../middleware/auth');
+const { validateObjectId, authLimiter } = require('../middleware/security');
+const { point, latLng, distance, destinationPoint } = require('../models/GeoPoint');
+const { Offer, settings } = require('../models/Dispatch');
+const { nearbyOrders, stats, assign, release, fresh } = require('../services/dispatch');
+const { handler, check, safeOrder, active, liveStages, issueOtp, stamp, codeFor } = require('../services/delivery');
+const { changed } = require('../services/realtime');
+const { unchangedDestination } = require('../services/delivery');
 const router = express.Router();
 
-// Public: Register Delivery Partner
-router.post('/register', async (req, res) => {
-  try {
-    const { name, email, password, phone, vehicleType, vehicleNumber, zone } = req.body;
-    if (!name || !email || !password || !phone) {
-      return res.status(400).json({ message: 'Name, email, password, and phone are required.' });
+const clean = input => typeof input === 'string' ? input.trim() : '';
+const photoValid = value => typeof value === 'string' && value.length < 360000 &&
+  /^data:image\/(jpeg|png|webp);base64,(\/9j\/|iVBORw0KGgo|UklGR)[a-zA-Z0-9+/=]+$/.test(value);
+router.post('/register', authLimiter, handler(async (req, res) => {
+  const { name, phone, vehicleNumber, vehicleType, drivingLicence, profileImage, password, verificationId } = req.body;
+  const email = clean(req.body.email).toLowerCase();
+  check(clean(name).length >= 2 && /^\+?[0-9 -]{8,18}$/.test(clean(phone)) && /^\S+@\S+\.\S+$/.test(email), 'Enter your name, mobile and email.');
+  check(['Bike','Scooter','Cycle','EV'].includes(vehicleType) && clean(vehicleNumber).length >= 4 &&
+    clean(drivingLicence).length >= 5 && clean(drivingLicence).length <= 40, 'Check vehicle and licence details.');
+  check(photoValid(profileImage), 'Upload a JPG, PNG or WebP profile photo under 250 KB.');
+  check(typeof password === 'string' && password.length >= 8 && Buffer.byteLength(password) <= 72, 'Password must be 8 to 72 bytes.');
+  check(!await User.exists({ email }), 'Email already registered.', 409);
+  const verification = await Verification.findOneAndUpdate({ _id: verificationId, email, role: 'delivery', verified: true,
+    expiresAt: { $gt: new Date() } }, { expiresAt: new Date() });
+  check(verification, 'Verify your email before registering.', 403);
+  const partner = new Partner({ name, phone, vehicleNumber, vehicleType, drivingLicence, profileImage,
+    zone: clean(req.body.zone), status: 'Offline' });
+  const user = new User({ name, phone, email, role: 'delivery', passwordHash: await bcrypt.hash(password, 12),
+    deliveryPartnerId: partner._id, partnerApproved: false });
+  partner.user = user._id;
+  await partner.validate();
+  await user.save();
+  await partner.save();
+  changed();
+  res.status(201).json({ pendingApproval: true, user: user.toSafeJSON(), message: 'Registration submitted for admin approval.' });
+}));
+
+router.post('/login', authLimiter, handler(async (req, res) => {
+  const user = await User.findOne({ email: clean(req.body.email).toLowerCase(), role: 'delivery' });
+  check(user && await user.comparePassword(cleanPassword(req.body.password)), 'Invalid email or password.', 401);
+  check(user.isActive && user.partnerApproved && user.deliveryPartnerId, 'Rider approval is required. Contact support if rejected.', 403);
+  return sendSession(req, res, user);
+}));
+function cleanPassword(value) { return typeof value === 'string' ? value : ''; }
+
+router.use(requireAuth, requireRole('delivery'), handler(async (req, res, next) => {
+  check(req.user.deliveryPartnerId, 'Registration incomplete.', 403);
+  req.rider = await Partner.findOne({ _id: req.user.deliveryPartnerId, user: req.user._id });
+  check(req.rider, 'Rider profile unavailable.', 403);
+  next();
+}));
+const own = req => ({ 'deliveryPartner.partnerId': req.rider._id });
+const assigned = req => ({ ...own(req), _id: req.params.id, status: active });
+
+router.get(['/me/dashboard', '/me/nearby', '/me/active', '/me/history', '/me/earnings'], handler(async (req, res) => {
+  const partner = req.rider;
+  const [config, orders] = await Promise.all([settings(), Order.find(own(req))
+    .populate('restaurant', 'name phone address city pickupLocation geo').sort({ createdAt: -1 })]);
+  const current = orders.find(o => active.$in.includes(o.status));
+  const availableOrders = current || !req.path.match(/dashboard|nearby/) ? [] : await nearbyOrders(partner, config);
+  const summary = await stats(partner, orders);
+  const safe = orders.map(o => {
+    const result = safeOrder(o);
+    if (!active.$in.includes(o.status)) {
+      result.customerInfo = { name: result.customerInfo.name, city: result.customerInfo.city };
+      for (const field of ['deliveryLocation', 'customerLocation', 'riderLocation']) delete result[field];
     }
-    if (password.length < 8) {
-      return res.status(400).json({ message: 'Password must be at least 8 characters.' });
-    }
+    return result;
+  });
+  if (req.path.endsWith('/nearby')) return res.json({ availableOrders });
+  if (req.path.endsWith('/active')) return res.json({ order: current ? safeOrder(current) : null });
+  if (req.path.endsWith('/history')) return res.json({ orders: safe.filter(o => o.status === 'Delivered') });
+  if (req.path.endsWith('/earnings')) return res.json({ stats: summary });
+  res.json({ partner, orders: safe, availableOrders, stats: summary, config, serverTime: Date.now(), eligible: Boolean(fresh(partner)) });
+}));
 
-    const existing = await User.findOne({ email: email.toLowerCase().trim() });
-    if (existing) {
-      return res.status(409).json({ message: 'An account with this email already exists.' });
-    }
-
-    const salt = await bcrypt.genSalt(12);
-    const passwordHash = await bcrypt.hash(password, salt);
-    const user = await User.create({
-      name: name.trim(),
-      email: email.toLowerCase().trim(),
-      passwordHash,
-      phone: phone.trim(),
-      role: 'delivery',
-    });
-
-    const partner = await DeliveryPartner.create({
-      name: name.trim(),
-      phone: phone.trim(),
-      vehicleType: vehicleType || 'EV',
-      vehicleNumber: vehicleNumber || '',
-      zone: zone || 'Indiranagar',
-      status: 'Available',
-      user: user._id,
-    });
-
-    user.deliveryPartnerId = partner._id;
-    await user.save();
-
-    const token = signToken(user);
-    res.status(201).json({ token, user: user.toSafeJSON(), partner });
-  } catch (err) {
-    res.status(500).json({ message: 'Delivery partner registration failed.', error: err.message });
+router.get('/me/profile', (req, res) => res.json({ partner: req.rider }));
+router.put('/me/profile', handler(async (req, res) => {
+  const update = {};
+  for (const key of ['name', 'zone', 'phone', 'bankDetails', 'profileImage']) {
+    if (req.body[key] !== undefined) update[key] = req.body[key];
   }
-});
+  if (update.phone) check(/^\+?[0-9 -]{8,18}$/.test(clean(update.phone)), 'Invalid phone.');
+  if (update.profileImage && update.profileImage !== req.rider.profileImage) check(photoValid(update.profileImage), 'Invalid photo.');
+  const partner = await Partner.findByIdAndUpdate(req.rider._id, { $set: update }, { new: true, runValidators: true });
+  await User.updateOne({ _id: req.user._id }, { name: partner.name, phone: partner.phone });
+  res.json({ partner });
+}));
 
-// Protected Delivery Partner Routes
-router.get('/me/dashboard', requireAuth, requireRole('delivery'), async (req, res) => {
-  try {
-    const partner = await DeliveryPartner.findById(req.user.deliveryPartnerId);
-    const orders = await Order.find().sort({ createdAt: -1 });
-    const myOrders = orders.filter(
-      (o) =>
-        String(o.deliveryPartner?.partnerId) === String(req.user.deliveryPartnerId) ||
-        o.deliveryPartner?.name === partner?.name
-    );
-    const availableOrders = orders.filter(
-      (o) =>
-        !o.deliveryPartner?.name &&
-        !o.deliveryPartner?.partnerId &&
-        o.status !== 'Delivered' &&
-        o.status !== 'Cancelled'
-    );
+function validFix(input) {
+  const geo = point(input);
+  check(geo && Number.isFinite(geo.accuracy) && geo.accuracy <= 500, 'GPS unavailable or inaccurate. Move into an open area and retry.');
+  const time = Number(input.timestamp);
+  check(Number.isFinite(time) && Math.abs(Date.now() - time) < 60000, 'Get a recent GPS fix and check the device clock.');
+  return { geo, location: latLng(geo), lastFix: new Date(time) };
+}
+router.patch('/me/status', handler(async (req, res) => {
+  const { online } = req.body;
+  check(typeof online === 'boolean', 'Select online or offline.');
+  const busy = await Order.exists({ ...own(req), status: active });
+  check(!busy || online, 'Complete or release your delivery before going offline.', 409);
+  const update = online ? { status: busy ? 'On Delivery' : 'Available', ...validFix(req.body) } :
+    { $set: { status: 'Offline' }, $unset: { geo: 1, location: 1, lastFix: 1 } };
+  const partner = await Partner.findByIdAndUpdate(req.rider._id, update, { new: true, runValidators: true });
+  changed(null, 'gps');
+  res.json({ partner });
+}));
 
-    res.json({
-      partner,
-      stats: {
-        assignedCount: myOrders.filter((o) => o.status !== 'Delivered' && o.status !== 'Cancelled').length,
-        completedCount: partner?.completedDeliveries || myOrders.filter((o) => o.status === 'Delivered').length,
-        earnings: partner?.earnings || myOrders.filter((o) => o.status === 'Delivered').length * 60,
-      },
-      orders: myOrders,
-      availableOrders,
-    });
-  } catch (err) {
-    res.status(500).json({ message: 'Failed to load delivery dashboard.', error: err.message });
+router.patch(['/me/location', '/me/orders/:id/location'], handler(async (req, res) => {
+  check(req.rider.status !== 'Offline', 'Go online to share GPS.', 409);
+  const fix = validFix(req.body);
+  const filter = { ...own(req), status: active };
+  if (req.params.id) filter._id = req.params.id;
+  const order = await Order.findOne(filter);
+  if (req.params.id) check(order, 'No active assignment.', 404);
+  const previous = await Partner.findOneAndUpdate({ _id: req.rider._id, status: { $ne: 'Offline' },
+    $or: [{ lastFix: null }, { lastFix: { $lte: fix.lastFix } }] }, { $set: fix });
+  check(previous, 'Outdated GPS fix. Retry.', 409);
+  if (order) {
+    const dt = (fix.lastFix - previous.lastFix) / 1000;
+    const diff = previous.geo ? distance(previous.geo, fix.geo) : 0;
+    const moved = dt > 0 && dt < 120 && diff >= Math.max(5, fix.geo.accuracy / 2) && diff / dt < 55;
+    const update = { $inc: { travelledMeters: moved ? diff : 0 } };
+    if (liveStages.includes(order.deliveryStatus)) update.$set = { riderLocation: { ...fix.location, updatedAt: fix.lastFix } };
+    await Order.updateOne({ ...filter, _id: order._id, deliveryStatus: order.deliveryStatus }, update);
   }
-});
+  changed(order && liveStages.includes(order.deliveryStatus) ? order : null, 'gps');
+  res.json({ updatedAt: fix.lastFix });
+}));
 
-router.put('/me/profile', requireAuth, requireRole('delivery'), async (req, res) => {
-  try {
-    const partner = await DeliveryPartner.findByIdAndUpdate(
-      req.user.deliveryPartnerId,
-      req.body,
-      { new: true, runValidators: true }
-    );
-    res.json({ partner });
-  } catch (err) {
-    res.status(400).json({ message: 'Failed to update profile.', error: err.message });
+router.post('/me/orders/:id/accept', validateObjectId, handler(async (req, res) => {
+  const order = await assign(req.params.id, req.rider._id);
+  changed(order);
+  await order.populate('restaurant', 'name phone address city pickupLocation geo');
+  res.json({ order: safeOrder(order) });
+}));
+router.post('/me/orders/:id/decline', validateObjectId, handler(async (req, res) => {
+  const result = await Offer.updateOne({ rider: req.rider._id, order: req.params.id, state: 'sent', expiresAt: { $gt: new Date() } }, { state: 'declined' });
+  check(result.modifiedCount, 'Offer expired.', 409);
+  res.json({ released: true });
+}));
+router.post('/me/orders/:id/reject', validateObjectId, handler(async (req, res) => {
+  check(clean(req.body.reason), 'Add a reason.');
+  const order = await release(req.params.id, req.rider._id);
+  changed(order, 'order', req.rider._id);
+  res.json({ released: true });
+}));
+router.post('/me/orders/:id/request-destination', validateObjectId, handler(async (req, res) => {
+  const original = await Order.findOne(assigned(req));
+  check(original, 'Active delivery not found.', 404);
+  check(['Order Picked Up', ...liveStages].includes(original.deliveryStatus), 'Finish pickup before starting delivery.', 409);
+  const known = destinationPoint(original);
+  if (known || original.locationRequestedAt > new Date(Date.now() - 60000)) {
+    return res.json({ order: safeOrder(original) });
   }
-});
+  const update = { $set: { locationRequestedAt: new Date() } };
+  const saved = await Order.findOneAndUpdate({
+    ...unchangedDestination(original), ...own(req), locationRequestedAt: original.locationRequestedAt ?? null,
+  }, update, { new: true, runValidators: true });
+  if (saved) changed(saved, 'pin-request');
+  const order = saved || await Order.findOne(assigned(req));
+  check(order, 'This delivery is no longer active.', 409);
+  res.json({ order: safeOrder(order) });
+}));
 
-router.post('/me/orders/:id/accept', requireAuth, requireRole('delivery'), validateObjectId, async (req, res) => {
-  try {
-    const partner = await DeliveryPartner.findById(req.user.deliveryPartnerId);
-    if (!partner) return res.status(404).json({ message: 'Delivery partner profile not found.' });
+router.post('/me/orders/:id/issues', validateObjectId, handler(async (req, res) => {
+  const reason = clean(req.body.reason);
+  check(reason && reason.length <= 500, 'Enter an issue under 500 characters.');
+  const order = await Order.findOneAndUpdate(assigned(req), { $push: { issues: { reason, at: new Date() } } }, { new: true });
+  check(order, 'Active delivery not found.', 404);
+  changed(order);
+  res.json({ order: safeOrder(order) });
+}));
 
-    const order = await Order.findOneAndUpdate(
-      {
-        _id: req.params.id,
-        'deliveryPartner.name': { $in: ['', null] },
-        status: { $nin: ['Delivered', 'Cancelled'] },
-      },
-      {
-        deliveryPartner: { partnerId: partner._id, name: partner.name, phone: partner.phone },
-        deliveryStatus: 'Order Accepted',
-        status: 'Out for Delivery',
-      },
-      { new: true }
-    );
-    if (!order) {
-      return res.status(409).json({ message: 'Order was already accepted by another rider.' });
-    }
-    res.json({ order });
-  } catch (err) {
-    res.status(400).json({ message: 'Failed to accept order.', error: err.message });
+const stages = {
+  'Pending Assignment': ['Going to Restaurant', 'RIDER_GOING_TO_RESTAURANT'],
+  'Order Accepted': ['Going to Restaurant', 'RIDER_GOING_TO_RESTAURANT'],
+  'Going to Restaurant': ['Reached Restaurant', 'ARRIVED_AT_RESTAURANT'],
+  'Reached Restaurant': ['Order Picked Up', 'PICKED_UP'],
+  'Order Picked Up': ['On the Way', 'OUT_FOR_DELIVERY'],
+  'On the Way': ['Arrived at Customer', 'ARRIVED_AT_CUSTOMER'],
+  'Arrived at Customer': ['OTP Verified', 'OTP_VERIFIED'],
+  'OTP Verified': ['Delivered', 'DELIVERED'],
+};
+const otpLimit = rateLimit({ windowMs: 60000, max: 12, keyGenerator: req => req.user.id,
+  skip: req => !['OTP Verified', 'Order Picked Up'].includes(req.body.deliveryStatus),
+  message: { message: 'Too many OTP attempts. Please wait one minute.' } });
+
+router.patch('/me/orders/:id', validateObjectId, otpLimit, handler(async (req, res) => {
+  const next = req.body.deliveryStatus;
+  const filter = assigned(req);
+  const current = await Order.findOne(filter).select('+otpNonce');
+  check(current, 'Active assignment not found.', 404);
+  const stage = stages[current.deliveryStatus];
+  check(stage && next === stage[0], 'Refresh your order and complete the current step.', 409);
+  filter.deliveryStatus = current.deliveryStatus;
+  const patch = { deliveryStatus: next };
+  const update = { $set: patch, $push: { timeline: stamp(stage[1]) } };
+  if (['On the Way', 'Arrived at Customer', 'OTP Verified', 'Delivered'].includes(next)) {
+    check(destinationPoint(current), 'Waiting for customer location confirmation.', 409);
   }
-});
-
-router.post('/me/orders/:id/reject', requireAuth, requireRole('delivery'), validateObjectId, async (req, res) => {
-  try {
-    const { reason } = req.body;
-    if (!reason || !String(reason).trim()) {
-      return res.status(400).json({ message: 'Please provide a reason for rejecting.' });
-    }
-    const order = await Order.findByIdAndUpdate(
-      req.params.id,
-      {
-        deliveryPartner: { partnerId: null, name: '', phone: '' },
-        deliveryStatus: 'Pending Assignment',
-        status: 'Preparing',
-        'customerInfo.notes': `Rider rejected: ${String(reason).trim()}`,
-      },
-      { new: true }
-    );
-    if (!order) return res.status(404).json({ message: 'Order not found.' });
-    res.json({ order, message: 'Order returned to available riders.' });
-  } catch (err) {
-    res.status(400).json({ message: 'Failed to reject order.', error: err.message });
-  }
-});
-
-router.patch('/me/orders/:id/location', requireAuth, requireRole('delivery'), validateObjectId, async (req, res) => {
-  try {
-    const { lat, lng } = req.body;
-    if (typeof lat !== 'number' || typeof lng !== 'number') {
-      return res.status(400).json({ message: 'Valid lat and lng are required.' });
-    }
-    const order = await Order.findByIdAndUpdate(
-      req.params.id,
-      { riderLocation: { lat, lng, updatedAt: new Date() } },
-      { new: true }
-    );
-    if (!order) return res.status(404).json({ message: 'Order not found.' });
-    res.json({ riderLocation: order.riderLocation });
-  } catch (err) {
-    res.status(400).json({ message: 'Failed to update rider location.', error: err.message });
-  }
-});
-
-router.patch('/me/orders/:id', requireAuth, requireRole('delivery'), validateObjectId, async (req, res) => {
-  try {
-    const { deliveryStatus, deliveryOtp } = req.body;
-    const [existingOrder, partner] = await Promise.all([
-      Order.findById(req.params.id),
-      DeliveryPartner.findById(req.user.deliveryPartnerId),
-    ]);
-    if (!existingOrder) return res.status(404).json({ message: 'Order not found.' });
-
-    const isAssigned =
-      (existingOrder.deliveryPartner?.partnerId &&
-        String(existingOrder.deliveryPartner.partnerId) === String(req.user.deliveryPartnerId)) ||
-      (partner?.name && existingOrder.deliveryPartner?.name === partner.name);
-    if (!isAssigned) {
-      return res.status(403).json({ message: 'Access denied: order is not assigned to you.' });
-    }
-
-    if (deliveryStatus === 'Delivered' && existingOrder.deliveryOtp) {
-      if (String(deliveryOtp || '').trim() !== existingOrder.deliveryOtp) {
-        return res.status(400).json({ message: 'Invalid Delivery OTP. Ask the customer for the 4-digit OTP.' });
+  if (next === 'Arrived at Customer') {
+    await current.populate('user', 'email name');
+    const customerEmail = current.user?.email;
+    const otp = codeFor(current, 'delivery');
+    if (customerEmail && otp && process.env.SMTP_USER && process.env.SMTP_PASS) {
+      try {
+        const nodemailer = require('nodemailer');
+        const transporter = nodemailer.createTransport({
+          service: 'gmail',
+          auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+        });
+        await transporter.sendMail({
+          from: `"CHEFNAVI Delivery" <${process.env.SMTP_USER}>`,
+          to: customerEmail,
+          subject: `CHEFNAVI Delivery OTP for Order #${current.orderNumber}`,
+          html: `<div style="font-family:sans-serif;padding:20px;"><h2>Your Delivery Partner has arrived!</h2><p>Share this 4-digit Delivery OTP with your rider to complete order <strong>#${current.orderNumber}</strong>:</p><div style="font-size:28px;font-weight:bold;letter-spacing:6px;margin:16px 0;color:#d97706;">${otp}</div><p>Thank you for ordering with CHEFNAVI!</p></div>`,
+        });
+      } catch (mailErr) {
+        console.warn('[Delivery OTP Email] Failed:', mailErr.message);
       }
     }
-
-    const update = { deliveryStatus };
-
-    if (deliveryStatus === 'Order Accepted') update.status = 'Out for Delivery';
-    if (deliveryStatus === 'Delivered') {
-      update.status = 'Delivered';
-      update.paymentStatus = 'Paid';
-    }
-
-    const order = await Order.findByIdAndUpdate(req.params.id, update, {
-      new: true,
-      runValidators: true,
-    });
-
-    if (deliveryStatus === 'On the Way' && order.deliveryOtp && order.user) {
-      const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS } = process.env;
-      if (SMTP_USER && SMTP_PASS) {
-        const customer = await User.findById(order.user);
-        if (customer?.email && !customer.email.endsWith('.chefnavi.com')) {
-          const transporter = nodemailer.createTransport({
-            host: SMTP_HOST || 'smtp.gmail.com',
-            port: Number(SMTP_PORT) || 587,
-            secure: false,
-            auth: { user: SMTP_USER, pass: SMTP_PASS },
-          });
-          transporter
-            .sendMail({
-              from: `"CHEFNAVI Delivery" <${SMTP_USER}>`,
-              to: customer.email,
-              subject: `Your CHEFNAVI Delivery OTP for #${order.orderNumber}`,
-              text: `Your rider is on the way! Share this 4-digit Delivery OTP with your rider upon arrival: ${order.deliveryOtp}`,
-              html: `<p>Your rider is on the way for order <strong>#${order.orderNumber}</strong>!</p><p>Share this <strong>4-digit Delivery OTP</strong> upon arrival:</p><h2>${order.deliveryOtp}</h2>`,
-            })
-            .catch(() => {});
-        }
-      }
-    }
-
-    if (deliveryStatus === 'Delivered' && order.user) {
-      const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS } = process.env;
-      if (SMTP_USER && SMTP_PASS) {
-        const customer = await User.findById(order.user);
-        if (customer?.email && !customer.email.endsWith('.chefnavi.com')) {
-          const transporter = nodemailer.createTransport({
-            host: SMTP_HOST || 'smtp.gmail.com',
-            port: Number(SMTP_PORT) || 587,
-            secure: false,
-            auth: { user: SMTP_USER, pass: SMTP_PASS },
-          });
-          transporter
-            .sendMail({
-              from: `"CHEFNAVI Delivery" <${SMTP_USER}>`,
-              to: customer.email,
-              subject: `Thank You! Order #${order.orderNumber} Delivered`,
-              text: `Thank you for ordering with CHEFNAVI! Your order #${order.orderNumber} has been delivered. Enjoy your meal!`,
-              html: `<h2>Thank You for Ordering with CHEFNAVI!</h2><p>Your order <strong>#${order.orderNumber}</strong> has been delivered.</p><p>We hope you enjoy your meal! 🍽️</p>`,
-            })
-            .catch(() => {});
-        }
-      }
-    }
-
-    if (deliveryStatus === 'Delivered' && req.user.deliveryPartnerId) {
-      await DeliveryPartner.findByIdAndUpdate(req.user.deliveryPartnerId, {
-        $inc: { completedDeliveries: 1, earnings: 60 },
-        status: 'Available',
-      });
-    }
-
-    res.json({ order });
-  } catch (err) {
-    res.status(400).json({ message: 'Failed to update delivery status.', error: err.message });
   }
-});
+  if (next === 'Order Picked Up' || next === 'OTP Verified') {
+    const pickup = next === 'Order Picked Up';
+    const field = pickup ? 'pickupAttempts' : 'otpAttempts';
+    const key = pickup ? 'pickupOtp' : 'otpNonce';
+    const submitted = clean(req.body[pickup ? 'pickupOtp' : 'deliveryOtp']);
+    const expected = pickup ? current.pickupOtp : codeFor(current);
+    const who = pickup ? 'restaurant' : 'customer';
+    if (!pickup) {
+      check(current.otpExpiresAt > new Date(), 'Ask the customer to refresh the expired OTP.', 410);
+      filter.otpExpiresAt = { $gt: new Date() };
+    }
+    check(expected && current[field] < 5, 'Ask the ' + who + ' to refresh the OTP.', 429);
+    filter[key] = current[key];
+    filter.$or = [{ [field]: { $lt: 5 } }, { [field]: null }];
+    if (!/^\d{4}$/.test(submitted) || !/^\d{4}$/.test(expected) ||
+        !crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(submitted))) {
+      await Order.updateOne(filter, { $inc: { [field]: 1 } });
+      check(false, 'Incorrect OTP for #' + current.orderNumber + '. Confirm with the ' + who + '.');
+    }
+    update.$unset = { [key]: 1 };
+    if (!pickup) patch.otpVerifiedAt = new Date();
+  }
+  if (next === 'On the Way') {
+    Object.assign(patch, issueOtp(), { status: 'Out for Delivery' });
+    update.$unset = { deliveryOtp: 1 };
+  }
+  if (next === 'Delivered') {
+    check(current.otpVerifiedAt, 'Verify the delivery OTP first.', 409);
+    const paid = current.paymentStatus === 'Paid' || (current.paymentMethod === 'COD' &&
+      current.paymentStatus === 'Pending' && req.body.cashCollected === true);
+    check(paid, 'Confirm payment before completing this delivery.', 409);
+    filter.paymentStatus = current.paymentStatus;
+    Object.assign(patch, { status: 'Delivered', completedAt: new Date(), paymentStatus: 'Paid',
+      payout: current.payout ?? (await settings()).payout });
+    update.$unset = { activeRider: 1, riderLocation: 1, otpNonce: 1, deliveryOtp: 1 };
+  }
+  const order = await Order.findOneAndUpdate(filter, update, { new: true, runValidators: true });
+  check(order, 'The order or OTP has changed. Refresh and retry.', 409);
+  if (next === 'Delivered') {
+    await Partner.updateOne({ _id: req.rider._id }, { $inc: { completedDeliveries: 1, earnings: order.payout }, $set: { status: 'Available' } });
+  }
+  changed(order);
+  res.json({ order: safeOrder(order) });
+}));
 
 module.exports = router;

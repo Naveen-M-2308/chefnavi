@@ -17,7 +17,7 @@ function sanitizeValue(val) {
   if (val && typeof val === 'object') {
     const clean = {};
     for (const [key, v] of Object.entries(val)) {
-      if (key.startsWith('$') || key.includes('.')) continue;
+      if (key.startsWith('$') || key.includes('.') || ['__proto__', 'constructor', 'prototype'].includes(key)) continue;
       clean[key] = sanitizeValue(v);
     }
     return clean;
@@ -54,6 +54,15 @@ function escapeRegex(str) {
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
   max: 300,
+  // GPS uploads and customer tracking may share a network. Keep their
+  // 5-second polling from consuming each other's API allowance.
+  keyGenerator: (req) => {
+    if (req.method === 'PATCH' && /^\/delivery\/me\/(orders\/[^/]+\/)?location$/.test(req.path)) {
+      return req.ip + ':rider-gps';
+    }
+    if (req.method === 'GET' && req.path.startsWith('/orders/track/')) return req.ip + ':order-tracking';
+    return req.ip;
+  },
   standardHeaders: true,
   legacyHeaders: false,
   message: { message: 'Too many requests. Please try again later.' },

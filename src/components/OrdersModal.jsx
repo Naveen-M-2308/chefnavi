@@ -1,23 +1,80 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { api } from '../api';
+import { ConfirmAddress } from './LocationPicker';
+import { useDeliveryEvents } from '../useDeliveryEvents';
+
+const RouteMap = lazy(() => import('./RouteMap'));
+
+function statusLabel(order) {
+  if (order.status !== 'Out for Delivery') return order.status;
+  return order.deliveryStatus === 'Pending Assignment' ? 'Ready for pickup' : order.deliveryStatus;
+}
 
 function getStageIndex(status) {
-  if (status === 'Delivered') return 2;
-  if (status === 'Out for Delivery') return 1;
+  if (status?.status === 'Delivered' || status === 'Delivered') return 2;
+  if (['On the Way', 'Arrived at Customer', 'OTP Verified'].includes(status?.deliveryStatus)) return 1;
   return 0; // Placed or Preparing -> Order Confirmed
 }
 
-export default function OrdersModal({ isOpen, onClose, user, latestOrder }) {
+function EntranceReminder({ open }) {
+  const [number, setNumber] = useState('');
+  const [refresh, setRefresh] = useState(0);
+  useDeliveryEvents(event => {
+    if (event.kind !== 'gps') setRefresh(n => n + 1);
+  });
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      if (document.hidden) return;
+      try {
+        const res = await api.locationRequests();
+        if (active) setNumber(res.orderNumber);
+      } catch { /* Retry after reconnect or when the tab becomes visible. */ }
+    }
+    load();
+    const timer = setInterval(load, 20000);
+    document.addEventListener('visibilitychange', load);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', load);
+    };
+  }, [refresh]);
+  if (!number) return null;
+  return <div role="status" className="pin-reminder">
+    Order #{number} needs an exact entrance pin for delivery.
+    <button className="btn btn-primary btn-sm" onClick={() => open(number)}>Confirm delivery pin</button>
+  </div>;
+}
+
+export default function OrdersModal({ isOpen, onClose, onOpen, user, latestOrder }) {
   const [orders, setOrders] = useState([]);
   const [trackCode, setTrackCode] = useState('');
   const [trackedOrder, setTrackedOrder] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const [showLiveRoute, setShowLiveRoute] = useState(false);
+  const [requested, setRequested] = useState('');
+  useDeliveryEvents(({ kind }) => {
+    const id = trackedOrder?.orderNumber;
+    if (id) api.trackOrder(id).then(res => {
+      setTrackedOrder(old => old?.orderNumber === id ? res.order : old);
+    }).catch(err => setError(err.message));
+    if (user && kind !== 'gps') api.getMyOrders().then(res => setOrders(res.orders)).catch(err => setError(err.message));
+  }, isOpen);
 
   useEffect(() => {
-    if (!isOpen) return;
-    if (latestOrder) {
-      setTrackedOrder(latestOrder);
+    if (!isOpen) {
+      setRequested('');
+      return;
+    }
+    let active = true;
+    const number = requested || latestOrder?.orderNumber;
+    if (number) {
+      setTrackedOrder(requested ? null : latestOrder);
+      api.trackOrder(number).then(({ order }) => {
+        if (active) setTrackedOrder(current => !current || current.orderNumber === number ? order : current);
+      }).catch(err => { if (active) setError(err.message); });
     }
     if (user) {
       setLoading(true);
@@ -27,23 +84,42 @@ export default function OrdersModal({ isOpen, onClose, user, latestOrder }) {
         .catch(() => {})
         .finally(() => setLoading(false));
     }
-  }, [isOpen, user, latestOrder]);
+    return () => { active = false; };
+  }, [isOpen, user, latestOrder, requested]);
 
-  // Auto-poll live rider location every 5s while order is in Travel stage
   useEffect(() => {
-    if (!isOpen || !trackedOrder || trackedOrder.status !== 'Out for Delivery') return;
+    setShowLiveRoute(false);
+  }, [trackedOrder?.orderNumber, isOpen]);
+
+  useEffect(() => {
+    if (!isOpen || !trackedOrder || trackedOrder.status === 'Delivered' ||
+      (trackedOrder.status === 'Cancelled' && trackedOrder.paymentStatus !== 'Refund Pending')) return;
+    let disposed = false;
+    let pending = false;
     const timer = setInterval(() => {
+      if (pending || document.hidden) return;
+      pending = true;
       api
         .trackOrder(trackedOrder.orderNumber)
         .then((res) => {
-          if (res.order) setTrackedOrder(res.order);
+          if (!disposed && res.order) {
+            setTrackedOrder(current => current?.orderNumber !== res.order.orderNumber ? current : res.order);
+          }
         })
-        .catch(() => {});
-    }, 5000);
-    return () => clearInterval(timer);
-  }, [isOpen, trackedOrder?.orderNumber, trackedOrder?.status]);
+        .catch(() => {})
+        .finally(() => { pending = false; });
+    }, trackedOrder.deliveryStatus === 'On the Way' ? 5000 : 15000);
+    return () => {
+      disposed = true;
+      clearInterval(timer);
+    };
+  }, [isOpen, trackedOrder?.orderNumber, trackedOrder?.status, trackedOrder?.paymentStatus, trackedOrder?.deliveryStatus]);
 
-  if (!isOpen) return null;
+  if (!isOpen) return user?.role === 'customer' ? <EntranceReminder open={number => {
+    setRequested(number);
+    setError('');
+    onOpen();
+  }} /> : null;
 
   async function handleTrack(e) {
     e.preventDefault();
@@ -59,7 +135,7 @@ export default function OrdersModal({ isOpen, onClose, user, latestOrder }) {
     }
   }
 
-  const stageIdx = trackedOrder ? getStageIndex(trackedOrder.status) : 0;
+  const stageIdx = trackedOrder ? getStageIndex(trackedOrder) : 0;
   const stages = ['1. Order Confirmed', '2. Travel', '3. Completed'];
 
   return (
@@ -90,9 +166,15 @@ export default function OrdersModal({ isOpen, onClose, user, latestOrder }) {
           <div className="success-banner" style={{ background: 'var(--bg)', color: 'var(--ink)', border: '1px solid var(--border)' }}>
             <div className="order-top">
               <strong>Order #{trackedOrder.orderNumber}</strong>
-              <span className="status-pill">{trackedOrder.status}</span>
+              <span className="status-pill" aria-live="polite">{statusLabel(trackedOrder)}</span>
             </div>
 
+            {trackedOrder.needsConfirmation && !['Cancelled','Delivered'].includes(trackedOrder.status) &&
+              <ConfirmAddress key={trackedOrder._id} order={trackedOrder} initiallyOpen={requested === trackedOrder.orderNumber}
+                done={order => {
+                  setTrackedOrder(order);
+                  setOrders(list => list.map(o => o._id === order._id ? order : o));
+                }} />}
             {trackedOrder.status !== 'Cancelled' && (
               <>
                 <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 8, margin: '12px 0' }}>
@@ -129,31 +211,47 @@ export default function OrdersModal({ isOpen, onClose, user, latestOrder }) {
                     }}
                   >
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 13, fontWeight: 700, color: 'var(--accent-dark)', marginBottom: 6 }}>
-                      <span>🛵 Rider is on the way!</span>
+                      <span>🛵 {trackedOrder.deliveryStatus === 'On the Way' ? 'Rider is on the way!' : 'Rider has arrived'}</span>
                       <span>{trackedOrder.deliveryStatus || 'Out for Delivery'}</span>
                     </div>
-                    <div style={{ height: 6, borderRadius: 999, background: 'rgba(232,93,42,0.2)', overflow: 'hidden', marginBottom: 6 }}>
-                      <div style={{ width: '65%', height: '100%', background: 'var(--accent)', borderRadius: 999 }} />
-                    </div>
+                    {!trackedOrder.needsConfirmation && trackedOrder.deliveryStatus !== 'OTP Verified' && !trackedOrder.deliveryOtp && (
+                      <button className="btn btn-primary btn-sm" onClick={() => api.newDeliveryCode(trackedOrder)
+                        .then(res => setTrackedOrder(res.order)).catch(err => setError(err.message))}>Get new delivery OTP</button>
+                    )}
+                    {trackedOrder.deliveryOtp && (
+                      <div className="success-banner" style={{ marginBottom: 8 }}>
+                        Delivery OTP: <strong>{trackedOrder.deliveryOtp}</strong> · Share it with your rider at handoff.
+                      </div>
+                    )}
                     {trackedOrder.deliveryPartner?.name && (
                       <div style={{ fontSize: 12.5, color: 'var(--ink)' }}>
                         Rider: <strong>{trackedOrder.deliveryPartner.name}</strong> ({trackedOrder.deliveryPartner.phone})
                       </div>
                     )}
-                    {trackedOrder.riderLocation?.lat && (
+                    {trackedOrder.needsConfirmation ? <p>Confirm your entrance to start live directions.</p> :
+                     Number.isFinite(trackedOrder.riderLocation?.lat) && Number.isFinite(trackedOrder.riderLocation?.lng) ? (
                       <div style={{ marginTop: 8 }}>
-                        <a
-                          href={`https://www.google.com/maps/dir/?api=1&origin=${trackedOrder.riderLocation.lat},${trackedOrder.riderLocation.lng}&destination=${encodeURIComponent(
-                            `${trackedOrder.customerInfo?.address || ''}, ${trackedOrder.customerInfo?.city || ''}`
-                          )}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          style={{ fontSize: 12.5, fontWeight: 700, color: 'var(--accent-dark)' }}
-                        >
-                          📡 Track Live Rider Route on Google Maps ↗
-                        </a>
+                        {trackedOrder.riderLocation.updatedAt && <div>
+                          Last GPS update · {new Date(trackedOrder.riderLocation.updatedAt).toLocaleTimeString()}
+                        </div>}
+                        <button type="button" className="btn btn-ghost" onClick={() => setShowLiveRoute((shown) => !shown)}>
+                          {showLiveRoute ? 'Hide directions' : '📡 Show live directions here'}
+                        </button>
+                        {showLiveRoute && (
+                          <Suspense fallback={<div>Loading map…</div>}>
+                            <RouteMap
+                              key={trackedOrder.orderNumber}
+                              orderNumber={trackedOrder.orderNumber}
+                              origin={trackedOrder.riderLocation}
+                              destination={trackedOrder.customerLocation}
+                              originLabel="Rider"
+                              destinationLabel="Your delivery pin"
+                              height={260}
+                            />
+                          </Suspense>
+                        )}
                       </div>
-                    )}
+                    ) : <p>Waiting for the rider’s GPS location…</p>}
                   </div>
                 )}
               </>
@@ -163,7 +261,7 @@ export default function OrdersModal({ isOpen, onClose, user, latestOrder }) {
               {trackedOrder.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
             </div>
             <div style={{ fontSize: 13, marginTop: 6 }}>
-              Total: <strong>₹{trackedOrder.total}</strong> · {trackedOrder.paymentMethod} · Delivering to{' '}
+              Total: <strong>₹{trackedOrder.total}</strong> · {trackedOrder.paymentMethod} · {trackedOrder.paymentStatus} · Delivering to{' '}
               {trackedOrder.customerInfo?.address}
             </div>
           </div>
@@ -180,8 +278,8 @@ export default function OrdersModal({ isOpen, onClose, user, latestOrder }) {
                 if (!window.confirm('Clear your entire order history?')) return;
                 api.clearMyOrders()
                   .then(() => {
-                    setOrders([]);
-                    setTrackedOrder(null);
+                    setOrders(old => old.filter(o => !['Delivered', 'Cancelled'].includes(o.status)));
+                    if (['Delivered','Cancelled'].includes(trackedOrder?.status)) setTrackedOrder(null);
                   })
                   .catch((err) => setError(err.message));
               }}
@@ -203,7 +301,7 @@ export default function OrdersModal({ isOpen, onClose, user, latestOrder }) {
             <div className="order-card" key={order._id} onClick={() => setTrackedOrder(order)} style={{ cursor: 'pointer' }}>
               <div className="order-top">
                 <strong>#{order.orderNumber}</strong>
-                <span className="status-pill">{order.status}</span>
+                <span className="status-pill">{statusLabel(order)}</span>
               </div>
               <div style={{ fontSize: 13, color: 'var(--ink-muted)', marginBottom: 6 }}>
                 {order.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
@@ -211,6 +309,7 @@ export default function OrdersModal({ isOpen, onClose, user, latestOrder }) {
               <div style={{ fontSize: 13, display: 'flex', justifyContent: 'space-between' }}>
                 <span>{new Date(order.createdAt).toLocaleString()}</span>
                 <strong>₹{order.total}</strong>
+                {order.paymentStatus?.startsWith('Refund') && <small>{order.paymentStatus}</small>}
               </div>
             </div>
           ))

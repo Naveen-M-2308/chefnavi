@@ -2,10 +2,32 @@ const express = require('express');
 const bcrypt = require('bcryptjs');
 const { OAuth2Client } = require('google-auth-library');
 const User = require('../models/User');
-const { signToken, requireAuth } = require('../middleware/auth');
+const { sendSession, requireAuth, cookieOptions, getToken, authenticate } = require('../middleware/auth');
 
 const router = express.Router();
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+
+const Session = require('../models/Session');
+const { handler } = require('../services/delivery');
+router.get('/session', handler(async (req, res) => {
+  const token = getToken(req);
+  let user;
+  try { if (token) user = await authenticate(token); }
+  catch (err) { if (!['JsonWebTokenError','TokenExpiredError'].includes(err.name)) throw err; }
+  if (token && !user) res.clearCookie('cn_session', cookieOptions(req));
+  res.json({ user: user?.toSafeJSON() || null });
+}));
+router.get('/sessions', requireAuth, handler(async (req, res) => {
+  const sessions = await Session.find({ user: req.user.id, expiresAt: { $gt: new Date() } }).select('device createdAt expiresAt').sort('-createdAt');
+  res.json({ sessions: sessions.map(s => ({ device: s.device, createdAt: s.createdAt, expiresAt: s.expiresAt, current: s.id === req.sessionId })) });
+}));
+router.post(['/logout','/logout-all'], requireAuth, handler(async (req, res) => {
+  const all = req.path === '/logout-all';
+  await Session.deleteMany({ user: req.user.id, ...(!all && { _id: req.sessionId || null }) });
+  require('../services/realtime').disconnect(all ? 'user:' + req.user.id : 'session:' + req.sessionId);
+  res.clearCookie('cn_session', cookieOptions(req));
+  res.json({ success: true });
+}));
 
 router.post('/register', async (req, res) => {
   try {
@@ -13,8 +35,8 @@ router.post('/register', async (req, res) => {
     if (!name || !email || !password) {
       return res.status(400).json({ message: 'Name, email, and password are required.' });
     }
-    if (password.length < 8) {
-      return res.status(400).json({ message: 'Password must be at least 8 characters.' });
+    if (typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password) > 72) {
+      return res.status(400).json({ message: 'Password must be at least 8 characters and at most 72 bytes.' });
     }
 
     const existing = await User.findOne({ email: email.toLowerCase().trim() });
@@ -32,8 +54,7 @@ router.post('/register', async (req, res) => {
       address: address || '',
     });
 
-    const token = signToken(user);
-    res.status(201).json({ token, user: user.toSafeJSON() });
+    return await sendSession(req, res, user, 201);
   } catch (err) {
     res.status(500).json({ message: 'Registration failed.', error: err.message });
   }
@@ -53,9 +74,14 @@ router.post('/login', async (req, res) => {
     if (user.isActive === false) {
       return res.status(403).json({ message: 'Your account has been suspended. Contact support.' });
     }
+    if ((user.role === 'delivery' || user.role === 'restaurant') && user.partnerApproved === false) {
+      return res.status(403).json({ message: 'Your partner account is pending Admin approval.' });
+    }
+    if (req.body.portal && req.body.portal !== user.role) return res.status(403).json({ message: 'Use the correct login page.' });
+    if (!await require('../services/adminLogin')(req, res, user)) return;
+    if (user.role === 'delivery') return res.status(403).json({ message: 'Sign in through Delivery Partner.' });
 
-    const token = signToken(user);
-    res.json({ token, user: user.toSafeJSON() });
+    return await sendSession(req, res, user);
   } catch (err) {
     res.status(500).json({ message: 'Login failed.', error: err.message });
   }
@@ -64,6 +90,7 @@ router.post('/login', async (req, res) => {
 router.post('/google', async (req, res) => {
   try {
     const { credential } = req.body;
+    if (!process.env.GOOGLE_CLIENT_ID) return res.status(503).json({ message: 'Google sign-in is unavailable.' });
     if (!credential) {
       return res.status(400).json({ message: 'Google credential token is required.' });
     }
@@ -73,12 +100,14 @@ router.post('/google', async (req, res) => {
       audience: process.env.GOOGLE_CLIENT_ID,
     });
     const payload = ticket.getPayload();
-    if (!payload || !payload.email) {
+    if (!payload?.email || !payload.email_verified || !payload.sub) {
       return res.status(401).json({ message: 'Unable to verify Google account.' });
     }
 
     const email = payload.email.toLowerCase().trim();
     let user = await User.findOne({ email });
+    if (user?.googleId && user.googleId !== payload.sub) return res.status(403).json({ message: 'Google account does not match.' });
+    if (user && user.role !== 'customer') return res.status(403).json({ message: 'Use the partner or admin login.' });
 
     if (!user) {
       user = await User.create({
@@ -97,8 +126,7 @@ router.post('/google', async (req, res) => {
       await user.save();
     }
 
-    const token = signToken(user);
-    res.json({ token, user: user.toSafeJSON() });
+    return await sendSession(req, res, user);
   } catch (err) {
     res.status(401).json({ message: 'Google authentication failed.', error: err.message });
   }
@@ -111,7 +139,7 @@ router.get('/me', requireAuth, (req, res) => {
 router.post('/truecaller', async (req, res) => {
   try {
     const { accessToken, endpoint, role = 'customer' } = req.body;
-    if (!accessToken || !endpoint) {
+    if (role !== 'customer' || !accessToken || !endpoint || !/^https:\/\/([\w-]+\.)*truecaller\.com\//i.test(endpoint)) {
       return res.status(400).json({ message: 'Truecaller accessToken and endpoint are required.' });
     }
 
@@ -143,8 +171,7 @@ router.post('/truecaller', async (req, res) => {
       return res.status(403).json({ message: 'This account has been suspended.' });
     }
 
-    const token = signToken(user);
-    res.json({ token, user: user.toSafeJSON() });
+    return await sendSession(req, res, user);
   } catch (err) {
     res.status(500).json({ message: 'Truecaller authentication failed.', error: err.message });
   }

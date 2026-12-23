@@ -4,6 +4,14 @@
   "private": true,
   "description": "CHEFNAVI Food E-Commerce (Single Root: React + Node/Express + MongoDB)",
   "scripts": {
+    "check:maps": "node scripts/check-maps.js",
+    "backup": "node scripts/backup.js backup",
+    "restore:test": "node scripts/backup.js restore-test",
+    "lint": "eslint src services scripts models routes middleware server.js tests",
+    "test": "node --test --test-concurrency=1 tests/*.test.js",
+    "migrate:delivery": "node scripts/migrate-delivery.js",
+    "test:mobile": "node scripts/check-mobile.js",
+    "mobile": "node scripts/mobile-test.js",
     "dev": "concurrently -n API,WEB -c yellow,cyan \"node --watch server.js\" \"vite\"",
     "build": "vite build",
     "start": "node server.js",
@@ -21,6 +29,8 @@
     "google-auth-library": "^9.15.1",
     "helmet": "^8.1.0",
     "jsonwebtoken": "^9.0.2",
+    "leaflet": "^1.9.4",
+    "leaflet-rotate": "^0.2.8",
     "mongoose": "^8.9.5",
     "nodemailer": "^10.6.4",
     "pdfkit": "^0.16.0",
@@ -29,13 +39,19 @@
     "react-dom": "^19.0.0",
     "react-icons": "^5.7.0",
     "react-router-dom": "^7.18.7",
+    "socket.io": "^4.8.4",
+    "socket.io-client": "^4.8.4",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",
     "@vitejs/plugin-react": "^4.3.4",
     "concurrently": "^9.1.2",
+    "eslint": "^9.39.5",
+    "eslint-plugin-react": "^7.37.5",
+    "globals": "^16.5.0",
     "mongodb-memory-server": "^10.1.4",
+    "playwright-core": "^1.66.0",
     "tailwindcss": "^4.3.5",
     "vite": "^6.1.0"
   }

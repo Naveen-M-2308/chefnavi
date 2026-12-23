@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
+import DispatchPanel from './DispatchPanel';
+import { useDeliveryEvents } from '../useDeliveryEvents';
 
 const TABS = [
   { id: 'dashboard', label: 'Dashboard', icon: '📊' },
@@ -39,6 +41,7 @@ export default function AdminPanel({ onClose, onDataChanged }) {
 
   // Data states
   const [dash, setDash] = useState(null);
+  const [pendingPartners, setPendingPartners] = useState([]);
   const [dishes, setDishes] = useState([]);
   const [orders, setOrders] = useState([]);
   const [orderStatusFilter, setOrderStatusFilter] = useState('All');
@@ -93,13 +96,17 @@ export default function AdminPanel({ onClose, onDataChanged }) {
     setTimeout(() => setToast(''), 3000);
   }
 
+  useDeliveryEvents(event => {
+    if (event.kind !== 'gps' && ['orders','dashboard','delivery','restaurants','payments'].includes(tab)) loadTab(tab);
+  });
   async function loadTab(currentTab = tab) {
     setLoading(true);
     setError('');
     try {
       if (currentTab === 'dashboard') {
-        const res = await api.adminDashboard();
+        const [res, pRes] = await Promise.all([api.adminDashboard(), api.adminPendingPartners()]);
         setDash(res);
+        setPendingPartners(pRes.pendingPartners || []);
       } else if (currentTab === 'dishes') {
         const [dRes, cRes] = await Promise.all([api.adminDishes(), api.adminCategories()]);
         setDishes(dRes.dishes || []);
@@ -118,14 +125,16 @@ export default function AdminPanel({ onClose, onDataChanged }) {
         const res = await api.adminCategories();
         setCategories(res.items || []);
       } else if (currentTab === 'restaurants') {
-        const res = await api.adminRestaurants();
+        const [res, pRes] = await Promise.all([api.adminRestaurants(), api.adminPendingPartners()]);
         setRestaurants(res.items || []);
+        setPendingPartners(pRes.pendingPartners || []);
       } else if (currentTab === 'customers') {
         const res = await api.adminCustomers();
         setCustomers(res.customers || []);
       } else if (currentTab === 'delivery') {
-        const res = await api.adminRiders();
+        const [res, pRes] = await Promise.all([api.adminRiders(), api.adminPendingPartners()]);
         setRiders(res.items || []);
+        setPendingPartners(pRes.pendingPartners || []);
       } else if (currentTab === 'coupons') {
         const res = await api.adminCoupons();
         setCoupons(res.items || []);
@@ -346,6 +355,62 @@ export default function AdminPanel({ onClose, onDataChanged }) {
         {/* 1. DASHBOARD */}
         {tab === 'dashboard' && dash && (
           <div>
+            {dash.stats.refundReview > 0 && <div className="error-banner" role="status">
+              {dash.stats.refundReview} refunds need confirmation.{' '}
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setTab('payments')}>Review payments</button>
+            </div>}
+            {dash.stats.securityEvents > 0 && <small>
+              {dash.stats.securityEvents} rejected administrator or payment requests in the last 24 hours.
+            </small>}
+            {pendingPartners.length > 0 && (
+              <div className="admin-table-card" style={{ marginBottom: 18 }}>
+                <h4 style={{ margin: '0 0 10px' }}>Pending Partner Approvals ({pendingPartners.length})</h4>
+                <table className="admin-table">
+                  <thead>
+                    <tr>
+                      <th>Name</th>
+                      <th>Role</th>
+                      <th>Email</th>
+                      <th>Phone</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {pendingPartners.map((p) => (
+                      <tr key={p._id}>
+                        <td>{p.name}</td>
+                        <td>{p.role === 'delivery' ? '🛵 Delivery' : '🏪 Restaurant'}</td>
+                        <td>{p.email}</td>
+                        <td>{p.phone}</td>
+                        <td style={{ display: 'flex', gap: 8 }}>
+                          <button
+                            type="button"
+                            className="btn btn-primary btn-sm"
+                            style={{ background: 'var(--veg)' }}
+                            onClick={async () => {
+                              await api.adminApprovePartner(p._id);
+                              setPendingPartners((prev) => prev.filter((x) => x._id !== p._id));
+                            }}
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-ghost btn-sm"
+                            onClick={async () => {
+                              await api.adminRejectPartner(p._id);
+                              setPendingPartners((prev) => prev.filter((x) => x._id !== p._id));
+                            }}
+                          >
+                            Reject
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
             <div className="kpi-grid">
               <div className="kpi-card">
                 <span>Total Revenue</span>
@@ -643,18 +708,21 @@ export default function AdminPanel({ onClose, onDataChanged }) {
                       </td>
                       <td>
                         <select
-                          value={o.deliveryPartner?.name || ''}
+                          value={o.deliveryPartner?.partnerId || riders.find(r =>
+                            r.name === o.deliveryPartner?.name && r.phone === o.deliveryPartner?.phone
+                          )?._id || ''}
                           onChange={(e) => {
-                            const rider = riders.find((r) => r.name === e.target.value);
+                            const rider = riders.find((r) => r._id === e.target.value);
                             handleOrderUpdate(o._id, {
-                              deliveryPartner: rider ? { name: rider.name, phone: rider.phone } : { name: '', phone: '' },
+                              deliveryPartner: rider ? { partnerId: rider._id, name: rider.name, phone: rider.phone }
+                                : { partnerId: null, name: '', phone: '' },
                             });
                           }}
                         >
                           <option value="">Unassigned</option>
                           {riders.map((r) => (
-                            <option key={r._id} value={r.name}>
-                              {r.name} ({r.status})
+                            <option key={r._id} value={r._id}>
+                              {r.name} ({r.status}) · {r.phone}
                             </option>
                           ))}
                         </select>
@@ -685,6 +753,14 @@ export default function AdminPanel({ onClose, onDataChanged }) {
                   <strong>₹{payments.summary.byMethod.UPI}</strong>
                 </div>
                 <div className="kpi-card">
+                  <span>Refunds to review</span>
+                  <strong>₹{payments.summary.refundReview}</strong>
+                </div>
+                <div className="kpi-card">
+                  <span>Confirmed refunds</span>
+                  <strong>₹{payments.summary.totalRefunded}</strong>
+                </div>
+                <div className="kpi-card">
                   <span>Card Revenue</span>
                   <strong>₹{payments.summary.byMethod.Card}</strong>
                 </div>
@@ -713,18 +789,12 @@ export default function AdminPanel({ onClose, onDataChanged }) {
                       <td><strong>₹{p.amount}</strong></td>
                       <td>₹{p.tax}</td>
                       <td>
-                        <select
-                          value={p.paymentStatus}
-                          onChange={(e) =>
-                            api
-                              .adminUpdateOrder(p._id, { paymentStatus: e.target.value })
-                              .then(() => loadTab('payments'))
-                          }
-                        >
-                          <option value="Paid">Paid</option>
-                          <option value="Pending">Pending</option>
-                          <option value="Refunded">Refunded</option>
-                        </select>
+                        {p.paymentStatus}
+                        {['Refund Pending','Refund Failed'].includes(p.paymentStatus) &&
+                          <button className="btn btn-ghost btn-sm" onClick={() =>
+                            api.syncRefund(p._id).then(() => loadTab('payments')).catch(err => setError(err.message))}>
+                            Check refund
+                          </button>}
                       </td>
                       <td>{new Date(p.createdAt).toLocaleDateString()}</td>
                     </tr>
@@ -823,6 +893,31 @@ export default function AdminPanel({ onClose, onDataChanged }) {
         {/* 6. RESTAURANT MANAGEMENT */}
         {tab === 'restaurants' && (
           <div>
+            {pendingPartners.filter((p) => p.role === 'restaurant').length > 0 && (
+              <div className="admin-table-card" style={{ marginBottom: 18 }}>
+                <h4 style={{ margin: '0 0 10px' }}>
+                  Pending Restaurant Registrations ({pendingPartners.filter((p) => p.role === 'restaurant').length})
+                </h4>
+                <table className="admin-table">
+                  <thead>
+                    <tr><th>Name</th><th>Email</th><th>Phone</th><th>Actions</th></tr>
+                  </thead>
+                  <tbody>
+                    {pendingPartners.filter((p) => p.role === 'restaurant').map((p) => (
+                      <tr key={p._id}>
+                        <td>{p.name}</td>
+                        <td>{p.email}</td>
+                        <td>{p.phone}</td>
+                        <td style={{ display: 'flex', gap: 8 }}>
+                          <button type="button" className="btn btn-primary btn-sm" style={{ background: 'var(--veg)' }} onClick={async () => { await api.adminApprovePartner(p._id); setPendingPartners((prev) => prev.filter((x) => x._id !== p._id)); }}>Approve</button>
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={async () => { await api.adminRejectPartner(p._id); setPendingPartners((prev) => prev.filter((x) => x._id !== p._id)); }}>Reject</button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
             <form className="admin-card admin-form-grid" onSubmit={handleSaveRestaurant}>
               <h4 style={{ gridColumn: '1 / -1', margin: 0 }}>
                 {editingRestId ? 'Edit Restaurant' : 'Add Restaurant / Kitchen Branch'}
@@ -913,6 +1008,35 @@ export default function AdminPanel({ onClose, onDataChanged }) {
         {/* 8. DELIVERY MANAGEMENT */}
         {tab === 'delivery' && (
           <div>
+            <DispatchPanel refresh={() => loadTab('delivery')} />
+            {pendingPartners.filter((p) => p.role === 'delivery').length > 0 && (
+              <div className="admin-table-card" style={{ marginBottom: 18 }}>
+                <h4 style={{ margin: '0 0 10px' }}>
+                  Pending Delivery Rider Registrations ({pendingPartners.filter((p) => p.role === 'delivery').length})
+                </h4>
+                <table className="admin-table">
+                  <thead>
+                    <tr><th>Name</th><th>Email</th><th>Phone</th><th>Actions</th></tr>
+                  </thead>
+                  <tbody>
+                    {pendingPartners.filter((p) => p.role === 'delivery').map((p) => (
+                      <tr key={p._id}>
+                        <td>{p.name}
+                          {p.deliveryPartnerId?.profileImage && <img width={60} src={p.deliveryPartnerId.profileImage} alt="Rider" />}
+                          <small>{p.deliveryPartnerId?.vehicleNumber} · {p.deliveryPartnerId?.drivingLicence}</small>
+                        </td>
+                        <td>{p.email}</td>
+                        <td>{p.phone}</td>
+                        <td style={{ display: 'flex', gap: 8 }}>
+                          <button type="button" className="btn btn-primary btn-sm" style={{ background: 'var(--veg)' }} onClick={async () => { await api.adminApprovePartner(p._id); setPendingPartners((prev) => prev.filter((x) => x._id !== p._id)); }}>Approve</button>
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={async () => { await api.adminRejectPartner(p._id); setPendingPartners((prev) => prev.filter((x) => x._id !== p._id)); }}>Reject</button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
             <form className="admin-card admin-form-grid" onSubmit={handleSaveRider}>
               <h4 style={{ gridColumn: '1 / -1', margin: 0 }}>
                 {editingRiderId ? 'Edit Delivery Rider' : 'Add Delivery Partner'}

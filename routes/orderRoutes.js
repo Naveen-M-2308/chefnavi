@@ -1,151 +1,79 @@
 const express = require('express');
-const crypto = require('crypto');
-const Dish = require('../models/Dish');
+const { place } = require('../services/payments');
+const orderResponse = require('../services/orderResponse');
+const checkout = require('../services/checkout');
 const Order = require('../models/Order');
-const Coupon = require('../models/Coupon');
-const { optionalAuth, requireAuth, requireAdmin } = require('../middleware/auth');
+const { optionalAuth, requireAuth, requireAdmin, requireRole } = require('../middleware/auth');
 
 const router = express.Router();
 
-function generateOrderNumber(seed = 'guest') {
-  const salt = crypto.randomBytes(16).toString('hex');
-  const hash = crypto
-    .createHmac('sha256', salt)
-    .update(`${Date.now()}-${seed}-${Math.random()}`)
-    .digest('hex')
-    .slice(0, 8)
-    .toUpperCase();
-  return `CN-${hash}`;
-}
+const { handler, check, safeOrder, active, requireOwner, addressSnapshot, issueOtp, changeKitchen, unchangedDestination } = require('../services/delivery');
+const { changed } = require('../services/realtime');
+const { latLng, destinationPoint } = require('../models/GeoPoint');
+const { authLimiter, validateObjectId } = require('../middleware/security');
 
-router.post('/', optionalAuth, async (req, res) => {
-  try {
-    const { items, customerInfo, paymentMethod, promoCode } = req.body;
-    if (!Array.isArray(items) || items.length === 0) {
-      return res.status(400).json({ message: 'Your cart is empty.' });
-    }
-    if (!customerInfo || !customerInfo.name || !customerInfo.phone || !customerInfo.address) {
-      return res.status(400).json({ message: 'Customer name, phone, and delivery address are required.' });
-    }
+router.post('/quote', optionalAuth, handler(async (req, res) => {
+  check(!req.user || req.user.role === 'customer', 'Only customers can request a cart total.', 403);
+  const { subtotal, discount, total } = await checkout(req.body, true);
+  res.json({ subtotal, discount, total });
+}));
 
-    const dishIds = items.map((i) => i.dishId || i.dish);
-    const dbDishes = await Dish.find({ _id: { $in: dishIds } });
-    const dishMap = new Map(dbDishes.map((d) => [String(d._id), d]));
+router.post('/', optionalAuth, handler(async (req, res) => {
+    check(!req.user || req.user.role === 'customer', 'Only customers can place orders.', 403);
+    orderResponse(req, res, await place(req));
+}));
 
-    const orderItems = [];
-    let subtotal = 0;
+router.get('/my', requireAuth, requireRole('customer'), handler(async (req, res) => {
+  const orders = await Order.find({ user: req.user._id, historyHidden: { $ne: true } })
+    .select('+otpNonce').populate('restaurant', 'name address city phone').sort({ createdAt: -1 });
+  res.json({ orders: orders.map(o => safeOrder(o, true)) });
+}));
 
-    for (const item of items) {
-      const id = String(item.dishId || item.dish);
-      const dish = dishMap.get(id);
-      if (!dish) {
-        return res.status(400).json({ message: `Dish ${id} is no longer available.` });
-      }
-      const qty = Math.max(1, Number(item.quantity) || 1);
-      subtotal += dish.price * qty;
-      orderItems.push({
-        dish: dish._id,
-        name: dish.name,
-        price: dish.price,
-        quantity: qty,
-        image: dish.image,
-      });
-    }
+router.get('/location-requests', requireAuth, requireRole('customer'), handler(async (req, res) => {
+  const orders = await Order.find({ user: req.user._id, status: active })
+    .sort({ locationRequestedAt: -1 }).select('orderNumber deliveryLocation customerLocation');
+  const pending = orders.find(o => !destinationPoint(o));
+  res.json({ orderNumber: pending?.orderNumber || null });
+}));
 
-    const normalizedPromo = (promoCode || '').trim().toUpperCase();
-    let discountRate = 0;
-    let maxDiscount = 500;
-    if (normalizedPromo) {
-      const coupon = await Coupon.findOne({ code: normalizedPromo, isActive: true });
-      if (coupon && (!coupon.expiresAt || coupon.expiresAt > new Date()) && subtotal >= (coupon.minOrderAmount || 0)) {
-        discountRate = coupon.discountPercent / 100;
-        maxDiscount = coupon.maxDiscount || 500;
-      }
-    }
-    const discount = Math.min(maxDiscount, Math.round(subtotal * discountRate));
-    const discountedSubtotal = Math.max(0, subtotal - discount);
-    const deliveryFee = discountedSubtotal >= 499 ? 0 : 40;
-    const tax = Math.round(discountedSubtotal * 0.05);
-    const total = discountedSubtotal + deliveryFee + tax;
-    const resolvedMethod = ['COD', 'Card', 'UPI'].includes(paymentMethod) ? paymentMethod : 'UPI';
+router.get('/track/:orderNumber', optionalAuth, handler(async (req, res) => {
+  const order = await Order.findOne({ orderNumber: req.params.orderNumber.trim().replace(/^#/, '').toUpperCase() })
+    .select('+otpNonce +guestHash').populate('restaurant', 'name address city phone');
+  requireOwner(req, order);
+  res.json({ order: safeOrder(order, req.user?.role !== 'admin') });
+}));
 
-    const order = await Order.create({
-      orderNumber: generateOrderNumber(req.user ? String(req.user._id) : customerInfo.phone),
-      user: req.user ? req.user._id : null,
-      customerInfo: {
-        name: customerInfo.name.trim(),
-        phone: customerInfo.phone.trim(),
-        address: customerInfo.address.trim(),
-        city: (customerInfo.city || '').trim(),
-        notes: (customerInfo.notes || '').trim(),
-      },
-      items: orderItems,
-      promoCode: discountRate > 0 ? normalizedPromo : '',
-      discount,
-      subtotal,
-      deliveryFee,
-      tax,
-      total,
-      paymentMethod: resolvedMethod,
-      paymentStatus: resolvedMethod === 'COD' ? 'Pending' : 'Paid',
-      status: 'Placed',
-      deliveryOtp: String(Math.floor(1000 + Math.random() * 9000)),
-    });
+router.patch('/:id/destination', optionalAuth, validateObjectId, handler(async (req, res) => {
+  const order = await Order.findById(req.params.id).select('+guestHash');
+  requireOwner(req, order);
+  check(!destinationPoint(order), 'This order already has a confirmed location.', 409);
+  const deliveryLocation = addressSnapshot(req.body.deliveryLocation, req.user?.role === 'admin' ? 'admin' : 'customer');
+  const updated = await Order.findOneAndUpdate(unchangedDestination(order),
+    { $set: { deliveryLocation, customerLocation: latLng(deliveryLocation),
+      'customerInfo.address': deliveryLocation.formattedAddress, 'customerInfo.city': deliveryLocation.city },
+      $unset: { locationRequestedAt: 1 } }, { new: true, runValidators: true }).select('+otpNonce');
+  check(updated, 'Order updated. Reload before confirming the pin.', 409);
+  changed(updated, 'destination');
+  res.json({ order: safeOrder(updated, true) });
+}));
 
-    res.status(201).json({ order });
-  } catch (err) {
-    res.status(500).json({ message: 'Failed to place order.', error: err.message });
-  }
-});
+router.post('/:id/otp', optionalAuth, validateObjectId, authLimiter, handler(async (req, res) => {
+  const order = await Order.findById(req.params.id).select('+guestHash');
+  requireOwner(req, order);
+  check(req.user?.role !== 'admin', 'Only the customer can request an OTP.', 403);
+  check(destinationPoint(order), 'Confirm your entrance first.', 409);
+  const updated = await Order.findOneAndUpdate({ _id: order._id, status: active, deliveryStatus: { $in: ['On the Way','Arrived at Customer'] },
+    $or: [{ otpExpiresAt: null }, { otpExpiresAt: { $lte: new Date(Date.now() + 29 * 60000) } }] },
+    { $set: issueOtp(), $unset: { deliveryOtp: 1 } }, { new: true }).select('+otpNonce');
+  check(updated, 'Wait a minute between OTP requests during an active delivery.', 429);
+  changed(updated);
+  res.json({ order: safeOrder(updated, true) });
+}));
 
-router.get('/my', requireAuth, async (req, res) => {
-  try {
-    const orders = await Order.find({ user: req.user._id }).sort({ createdAt: -1 });
-    res.json({ orders });
-  } catch (err) {
-    res.status(500).json({ message: 'Failed to fetch orders.', error: err.message });
-  }
-});
-
-router.get('/track/:orderNumber', optionalAuth, async (req, res) => {
-  try {
-    const cleanNum = req.params.orderNumber.trim().replace(/^#/, '').toUpperCase();
-    const order = await Order.findOne({ orderNumber: cleanNum });
-    if (!order) {
-      return res.status(404).json({ message: 'Order not found.' });
-    }
-    const isOwner =
-      req.user &&
-      (req.user.role === 'admin' || (order.user && String(order.user) === String(req.user._id)));
-
-    if (!isOwner) {
-      const masked = order.toObject();
-      const rawPhone = masked.customerInfo?.phone || '';
-      masked.customerInfo = {
-        name: masked.customerInfo?.name ? `${masked.customerInfo.name[0]}***` : 'Guest',
-        phone: rawPhone.length > 4 ? `${'*'.repeat(rawPhone.length - 4)}${rawPhone.slice(-4)}` : '****',
-        address: masked.customerInfo?.city || 'Hidden',
-        city: masked.customerInfo?.city || '',
-      };
-      delete masked.deliveryOtp;
-      return res.json({ order: masked });
-    }
-
-    res.json({ order });
-  } catch (err) {
-    res.status(500).json({ message: 'Failed to track order.', error: err.message });
-  }
-});
-
-router.patch('/:id/status', requireAuth, requireAdmin, async (req, res) => {
-  try {
-    const { status } = req.body;
-    const order = await Order.findByIdAndUpdate(req.params.id, { status }, { new: true, runValidators: true });
-    if (!order) return res.status(404).json({ message: 'Order not found.' });
-    res.json({ order });
-  } catch (err) {
-    res.status(400).json({ message: 'Failed to update order status.', error: err.message });
-  }
-});
+router.patch('/:id/status', requireAuth, requireAdmin, validateObjectId, handler(async (req, res) => {
+  const order = await changeKitchen(req.params.id, req.body.status);
+  changed(order);
+  res.json({ order: safeOrder(order) });
+}));
 
 module.exports = router;

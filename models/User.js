@@ -10,6 +10,7 @@ const userSchema = new mongoose.Schema(
     avatar: { type: String, default: '' },
     gender: { type: String, enum: ['male', 'female', 'other'], default: 'male' },
     role: { type: String, enum: ['customer', 'admin', 'restaurant', 'delivery'], default: 'customer' },
+    partnerApproved: { type: Boolean, default: true },
     restaurantId: { type: mongoose.Schema.Types.ObjectId, ref: 'Restaurant', default: null },
     deliveryPartnerId: { type: mongoose.Schema.Types.ObjectId, ref: 'DeliveryPartner', default: null },
     phone: { type: String, default: '' },

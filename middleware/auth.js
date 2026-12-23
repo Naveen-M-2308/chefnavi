@@ -1,27 +1,58 @@
 const jwt = require('jsonwebtoken');
+const Session = require('../models/Session');
 const User = require('../models/User');
 
-if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
-  throw new Error('FATAL: JWT_SECRET environment variable must be set in production.');
+if (process.env.NODE_ENV === 'production' && ((process.env.JWT_SECRET || '').length < 32 || (process.env.DELIVERY_OTP_SECRET || '').length < 32 ||
+    process.env.JWT_SECRET === process.env.DELIVERY_OTP_SECRET)) {
+  throw new Error('FATAL: Set distinct JWT_SECRET and DELIVERY_OTP_SECRET of at least 32 characters.');
 }
-const JWT_SECRET = process.env.JWT_SECRET || 'chefnavi_dev_secret_only';
+const JWT_SECRET = process.env.JWT_SECRET || require('crypto').randomBytes(48).toString('hex');
 
-function signToken(user) {
-  return jwt.sign({ id: user._id, role: user.role }, JWT_SECRET, {
+async function authenticate(token) {
+  const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
+  if (payload.sid) {
+    if (!await Session.exists({ _id: payload.sid, user: payload.id, expiresAt: { $gt: new Date() } })) return null;
+  } else if (process.env.NODE_ENV !== 'test') return null;
+  const user = await User.findById(payload.id);
+  if (!user || payload.role !== user.role || user.isActive === false || user.partnerApproved === false) return null;
+  return user;
+}
+
+function readCookie(headers, name) {
+  return headers.cookie?.split(/;\s*/).find(pair => pair.startsWith(name + '='))?.slice(name.length + 1);
+}
+function cookieOptions(req) {
+  return { httpOnly: true, path: '/', sameSite: 'lax', secure: req.secure || process.env.NODE_ENV === 'production' };
+}
+function getToken(req) {
+  const bearer = req.headers.authorization;
+  return bearer?.startsWith('Bearer ') ? bearer.slice(7) : readCookie(req.headers, 'cn_session');
+}
+async function sendSession(req, res, user, status = 200) {
+  if (!user.isActive || !user.partnerApproved) return res.status(403).json({ message: 'Account unavailable.' });
+  const maxAge = user.role === 'admin' ? 8 * 3600000 : 7 * 86400000;
+  const session = await Session.create({ user: user.id, expiresAt: Date.now() + maxAge,
+    device: (req.get('user-agent') || 'API client').slice(0, 180) });
+  const token = signToken(user, session.id, maxAge / 1000);
+  const browser = req.get('X-ChefNavi') || req.get('Origin');
+  if (browser) res.cookie('cn_session', token, { ...cookieOptions(req), maxAge });
+  return res.status(status).json({ user: user.toSafeJSON(), token: browser ? undefined : token });
+}
+
+function signToken(user, sid, expiresIn = '7d') {
+  return jwt.sign({ id: user._id, role: user.role, sid }, JWT_SECRET, {
     algorithm: 'HS256',
-    expiresIn: '7d',
+    expiresIn,
   });
 }
 
 async function requireAuth(req, res, next) {
   try {
-    const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+    const token = getToken(req);
     if (!token) {
       return res.status(401).json({ message: 'Authentication required.' });
     }
-    const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
-    const user = await User.findById(payload.id);
+    const user = await authenticate(token);
     if (!user) {
       return res.status(401).json({ message: 'User account no longer exists.' });
     }
@@ -29,6 +60,7 @@ async function requireAuth(req, res, next) {
       return res.status(403).json({ message: 'This account has been suspended.' });
     }
     req.user = user;
+    req.sessionId = jwt.decode(token).sid;
     next();
   } catch (err) {
     return res.status(401).json({ message: 'Invalid or expired token.' });
@@ -37,15 +69,14 @@ async function requireAuth(req, res, next) {
 
 async function optionalAuth(req, _res, next) {
   try {
-    const authHeader = req.headers.authorization || '';
-    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : null;
+    const token = getToken(req);
     if (token) {
-      const payload = jwt.verify(token, JWT_SECRET);
-      const user = await User.findById(payload.id);
-      if (user) req.user = user;
+      const user = await authenticate(token);
+      if (!user) return _res.status(401).json({ message: 'Session expired.' });
+      req.user = user;
     }
   } catch {
-    // Ignore invalid optional token and continue as guest
+    return _res.status(401).json({ message: 'Session expired.' });
   }
   next();
 }
@@ -66,4 +97,4 @@ function requireRole(...roles) {
   };
 }
 
-module.exports = { signToken, requireAuth, optionalAuth, requireAdmin, requireRole };
+module.exports = { readCookie, cookieOptions, getToken, sendSession, signToken, requireAuth, optionalAuth, requireAdmin, requireRole, authenticate, JWT_SECRET };

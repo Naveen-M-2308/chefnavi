@@ -3,9 +3,15 @@ const nodemailer = require('nodemailer');
 const OTPVerification = require('../models/OTPVerification');
 const User = require('../models/User');
 const DeliveryPartner = require('../models/DeliveryPartner');
-const { signToken } = require('../middleware/auth');
+const { sendSession } = require('../middleware/auth');
 
 const router = express.Router();
+const { digest, consume } = require('../services/loginCodes');
+router.use((req, res, next) => {
+  const allowed = req.path.startsWith('/email/') ? ['customer', 'restaurant', 'delivery'] : ['customer'];
+  if (!allowed.includes(req.body?.role ?? 'customer')) return res.status(403).json({ message: 'Use the correct login page.' });
+  next();
+});
 
 router.post('/send', async (req, res) => {
   try {
@@ -15,11 +21,11 @@ router.post('/send', async (req, res) => {
     }
 
     const cleanPhone = String(phone).trim();
-    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    const otp = String(require('crypto').randomInt(100000, 1000000));
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
     await OTPVerification.deleteMany({ phone: cleanPhone, role });
-    await OTPVerification.create({ phone: cleanPhone, otp, role, expiresAt });
+    await OTPVerification.create({ phone: cleanPhone, otp: digest({ phone: cleanPhone }, role, otp), role, expiresAt });
 
     const { VONAGE_API_KEY, VONAGE_API_SECRET, VONAGE_FROM_NAME } = process.env;
     if (VONAGE_API_KEY && VONAGE_API_SECRET) {
@@ -77,7 +83,9 @@ router.post('/send', async (req, res) => {
       return res.json({ message: 'OTP sent to your phone number via SMS.' });
     }
 
-    // Fallback when Twilio env vars are not configured yet
+    if (process.env.NODE_ENV === 'production' || process.env.ALLOW_LOCAL_SMS_OTP !== 'true' || !['localhost', '127.0.0.1', '[::1]'].includes(req.hostname)) {
+      return res.status(503).json({ message: 'SMS service unavailable. Use email login.' });
+    }
     res.json({
       message: 'OTP generated (configure Twilio env vars for real SMS).',
       devOtp: otp,
@@ -95,19 +103,11 @@ router.post('/verify', async (req, res) => {
     }
 
     const cleanPhone = String(phone).trim();
-    const record = await OTPVerification.findOne({
-      phone: cleanPhone,
-      otp: String(otp).trim(),
-      role,
-      expiresAt: { $gt: new Date() },
-    });
+    const record = await consume({ phone: cleanPhone }, role, otp);
 
     if (!record) {
       return res.status(400).json({ message: 'Invalid or expired OTP.' });
     }
-
-    record.verified = true;
-    await record.save();
 
     let user = await User.findOne({ phone: cleanPhone, role });
     if (!user) {
@@ -135,8 +135,7 @@ router.post('/verify', async (req, res) => {
       return res.status(403).json({ message: 'This account has been suspended.' });
     }
 
-    const token = signToken(user);
-    res.json({ token, user: user.toSafeJSON() });
+    return await sendSession(req, res, user);
   } catch (err) {
     res.status(500).json({ message: 'OTP verification failed.', error: err.message });
   }
@@ -151,18 +150,18 @@ router.post('/email/send', async (req, res) => {
     }
 
     const cleanEmail = String(email).toLowerCase().trim();
-    const otp = String(Math.floor(100000 + Math.random() * 900000));
+    const otp = String(require('crypto').randomInt(100000, 1000000));
     const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
     await OTPVerification.deleteMany({ email: cleanEmail, role });
-    await OTPVerification.create({ email: cleanEmail, otp, role, expiresAt });
+    await OTPVerification.create({ email: cleanEmail, otp: digest({ email: cleanEmail }, role, otp), role, expiresAt });
 
     const { SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS } = process.env;
     if (SMTP_USER && SMTP_PASS) {
       const transporter = nodemailer.createTransport({
         host: SMTP_HOST || 'smtp.gmail.com',
         port: Number(SMTP_PORT) || 587,
-        secure: false,
+        secure: Number(SMTP_PORT) === 465,
         auth: { user: SMTP_USER, pass: SMTP_PASS },
       });
 
@@ -194,21 +193,15 @@ router.post('/email/verify', async (req, res) => {
     }
 
     const cleanEmail = String(email).toLowerCase().trim();
-    const record = await OTPVerification.findOne({
-      email: cleanEmail,
-      otp: String(otp).trim(),
-      role,
-      expiresAt: { $gt: new Date() },
-    });
+    const record = await consume({ email: cleanEmail }, role, otp);
 
     if (!record) {
       return res.status(400).json({ message: 'Invalid or expired Email OTP.' });
     }
 
-    record.verified = true;
-    await record.save();
-
+    if (role !== 'customer') return res.json({ verified: true, verificationId: record._id });
     let user = await User.findOne({ email: cleanEmail });
+    if (user && user.role !== 'customer') return res.status(403).json({ message: 'Use partner or admin login.' });
     if (!user) {
       user = await User.create({
         name: name?.trim() || cleanEmail.split('@')[0],
@@ -221,8 +214,7 @@ router.post('/email/verify', async (req, res) => {
       return res.status(403).json({ message: 'This account has been suspended.' });
     }
 
-    const token = signToken(user);
-    res.json({ token, user: user.toSafeJSON() });
+    return await sendSession(req, res, user);
   } catch (err) {
     res.status(500).json({ message: 'Email OTP verification failed.', error: err.message });
   }
@@ -271,8 +263,7 @@ router.post('/firebase', async (req, res) => {
       return res.status(403).json({ message: 'This account has been suspended.' });
     }
 
-    const token = signToken(user);
-    res.json({ token, user: user.toSafeJSON() });
+    return await sendSession(req, res, user);
   } catch (err) {
     res.status(500).json({ message: 'Firebase phone verification failed.', error: err.message });
   }

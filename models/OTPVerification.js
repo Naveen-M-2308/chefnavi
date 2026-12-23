@@ -10,6 +10,7 @@ const otpVerificationSchema = new mongoose.Schema(
       enum: ['customer', 'restaurant', 'delivery', 'admin'],
       default: 'customer',
     },
+    attempts: { type: Number, default: 0 },
     verified: { type: Boolean, default: false },
     expiresAt: { type: Date, required: true },
   },

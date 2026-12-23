@@ -1,5 +1,18 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import LocationPicker, { hasEntrance } from './LocationPicker';
 import { api } from '../api';
+
+// Store only the digest and nonce. A timed-out submit can reuse the same checkout.
+async function checkoutId(payload, user) {
+  if (!crypto.subtle || !crypto.randomUUID) throw new Error('Use HTTPS or localhost for secure checkout.');
+  const data = new TextEncoder().encode(JSON.stringify([user?.id, payload]));
+  const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data))).join('.');
+  const [previous, id] = (sessionStorage.getItem('cn_attempt') || '').split('/');
+  if (previous === digest && id) return id;
+  const next = crypto.randomUUID();
+  sessionStorage.setItem('cn_attempt', digest + '/' + next);
+  return next;
+}
 
 export default function CartDrawer({
   isOpen,
@@ -12,54 +25,91 @@ export default function CartDrawer({
   onOrderSuccess,
 }) {
   const [promoInput, setPromoInput] = useState('');
-  const [appliedPromo, setAppliedPromo] = useState('');
+  const [promo, setPromo] = useState(null);
   const [checkoutMode, setCheckoutMode] = useState(false);
   const [name, setName] = useState(user?.name || '');
   const [phone, setPhone] = useState(user?.phone || '');
-  const [address, setAddress] = useState(user?.address || '');
-  const [city, setCity] = useState('');
+  const [destination, setDestination] = useState({});
+  const [addresses, setAddresses] = useState([]);
+  const [selectedAddress, setSelectedAddress] = useState('');
   const [notes, setNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('UPI');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
+  useEffect(() => {
+    if (!isOpen || user?.role !== 'customer') return;
+    let active = true;
+    api.getAddresses().then(({ addresses }) => {
+      if (active) setAddresses(addresses);
+    }).catch(() => { if (active) setAddresses([]); });
+    return () => { active = false; };
+  }, [isOpen, user?.id, user?.role]);
+
+  function chooseAddress(id) {
+    const saved = addresses.find(a => a._id === id);
+    setSelectedAddress(id);
+    if (saved?.phone) setPhone(saved.phone);
+    setDestination(saved?.deliveryLocation ? {
+      ...saved.deliveryLocation, confirmed: true, selectionMethod: 'saved',
+    } : saved ? { street: saved.street, city: saved.city, postalCode: saved.pincode } : {});
+  }
 
   if (!isOpen) return null;
 
   const subtotal = items.reduce((sum, item) => sum + item.price * item.quantity, 0);
-  const promoRate = appliedPromo === 'CHEF10' ? 0.1 : appliedPromo === 'NAVI15' ? 0.15 : 0;
-  const discount = Math.round(subtotal * promoRate);
+  const lines = items.map(i => ({ dishId: i._id, quantity: i.quantity }));
+  const cartKey = JSON.stringify([lines, subtotal]);
+  const appliedPromo = promo?.cartKey === cartKey ? promo.code : '';
+  const discount = appliedPromo ? promo.discount : 0;
   const discountedSubtotal = Math.max(0, subtotal - discount);
   const deliveryFee = items.length === 0 ? 0 : discountedSubtotal >= 499 ? 0 : 40;
   const tax = Math.round(discountedSubtotal * 0.05);
   const total = discountedSubtotal + deliveryFee + tax;
 
-  function handleApplyPromo() {
+  async function handleApplyPromo() {
     const code = promoInput.trim().toUpperCase();
-    if (code === 'CHEF10' || code === 'NAVI15') {
-      setAppliedPromo(code);
-      setError('');
-    } else {
-      setError('Invalid promo code. Try CHEF10 (10% off) or NAVI15 (15% off).');
-    }
+    setError('');
+    setPromo(null);
+    if (!code) return;
+    try {
+      const quote = await api.quote({ items: lines, promoCode: code });
+      if (quote.subtotal !== subtotal) throw new Error('Prices changed. Refresh your cart.');
+      setPromo({ cartKey, code, discount: quote.discount });
+    } catch (err) { setError(err.message); }
+  }
+
+  function placed(order) {
+    sessionStorage.removeItem('cn_attempt');
+    setSubmitting(false);
+    setPromo(null);
+    setPromoInput('');
+    setDestination({});
+    setSelectedAddress('');
+    setNotes('');
+    onClearCart();
+    setCheckoutMode(false);
+    onOrderSuccess(order);
   }
 
   async function handlePlaceOrder(e) {
     e.preventDefault();
+    if (!hasEntrance(destination) || submitting) return;
     setError('');
     setSubmitting(true);
     try {
       const orderPayload = {
-        items: items.map((i) => ({ dishId: i._id, quantity: i.quantity })),
-        customerInfo: { name, phone, address, city, notes },
+        items: lines,
+        expectedTotal: total,
+        customerInfo: { name, phone, notes },
+        deliveryLocation: destination,
         paymentMethod,
         promoCode: appliedPromo,
       };
 
+      orderPayload.clientOrderId = await checkoutId(orderPayload, user);
       if (paymentMethod === 'COD') {
         const data = await api.placeOrder(orderPayload);
-        onClearCart();
-        setCheckoutMode(false);
-        onOrderSuccess(data.order);
+        placed(data.order);
         return;
       }
 
@@ -67,14 +117,11 @@ export default function CartDrawer({
         throw new Error('Razorpay Checkout script failed to load. Please refresh.');
       }
 
-      const rzpOrder = await api.createRazorpayOrder({
-        amount: Math.max(100, Math.round(total * 100)),
-        currency: 'INR',
-        receipt: `chefnavi_${Date.now()}`,
-      });
+      const rzpOrder = await api.createRazorpayOrder(orderPayload);
+      if (rzpOrder.order) return placed(rzpOrder.order);
 
       const options = {
-        key: import.meta.env.VITE_RAZORPAY_KEY_ID,
+        key: rzpOrder.key_id,
         amount: rzpOrder.amount,
         currency: rzpOrder.currency,
         name: 'CHEFNAVI Gourmet Kitchen',
@@ -84,17 +131,11 @@ export default function CartDrawer({
         theme: { color: '#e85d2a' },
         handler: async (response) => {
           try {
-            await api.verifyRazorpayPayment({
-              razorpay_order_id: response.razorpay_order_id,
-              razorpay_payment_id: response.razorpay_payment_id,
-              razorpay_signature: response.razorpay_signature,
-            });
-            const data = await api.placeOrder(orderPayload);
-            onClearCart();
-            setCheckoutMode(false);
-            onOrderSuccess(data.order);
+            const data = await api.placeOrder({ ...orderPayload, paymentId: response.razorpay_payment_id,
+              razorpayOrder: response.razorpay_order_id, signature: response.razorpay_signature });
+            placed(data.order);
           } catch (err) {
-            setError(err.message || 'Payment verification failed.');
+            setError((err.message || 'Payment verification failed.') + ' If debited, check My Orders before paying again.');
           } finally {
             setSubmitting(false);
           }
@@ -160,20 +201,14 @@ export default function CartDrawer({
                   placeholder="+91 98765 43210"
                 />
               </div>
-              <div className="form-group">
-                <label>Delivery Address</label>
-                <textarea
-                  required
-                  rows={2}
-                  value={address}
-                  onChange={(e) => setAddress(e.target.value)}
-                  placeholder="House/Flat no, Street, Landmark"
-                />
-              </div>
-              <div className="form-group">
-                <label>City</label>
-                <input value={city} onChange={(e) => setCity(e.target.value)} />
-              </div>
+              {addresses.length > 0 && <div className="form-group">
+                <label htmlFor="saved-entrance">Saved address</label>
+                <select id="saved-entrance" value={selectedAddress} onChange={e => chooseAddress(e.target.value)}>
+                  <option value="">Enter a new address</option>
+                  {addresses.map(a => <option key={a._id} value={a._id}>{a.label} · {a.street}, {a.city}</option>)}
+                </select>
+              </div>}
+              <LocationPicker value={destination} onChange={setDestination} />
               <div className="form-group">
                 <label>Payment Method</label>
                 <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
@@ -250,6 +285,8 @@ export default function CartDrawer({
               <span>₹{total}</span>
             </div>
 
+            {checkoutMode && !hasEntrance(destination) &&
+              <span className="pin-needed" role="status">Confirm your delivery entrance on the map to continue.</span>}
             {checkoutMode ? (
               <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
                 <button
@@ -265,7 +302,7 @@ export default function CartDrawer({
                   form="checkout-form"
                   className="btn btn-primary"
                   style={{ flex: 2, justifyContent: 'center' }}
-                  disabled={submitting}
+                  disabled={submitting || !hasEntrance(destination)}
                 >
                   {submitting ? 'Placing Order...' : `Place Order · ₹${total}`}
                 </button>
@@ -277,7 +314,7 @@ export default function CartDrawer({
                 onClick={() => {
                   if (!name && user?.name) setName(user.name);
                   if (!phone && user?.phone) setPhone(user.phone);
-                  if (!address && user?.address) setAddress(user.address);
+                  if (user?.address && !destination.street && !destination.coordinates) setDestination({ street: user.address });
                   setCheckoutMode(true);
                 }}
               >

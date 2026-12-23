@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../api';
 
 export default function AdminLogin({ onLoginSuccess, onBackToStore }) {
+  const [adminCode, setAdminCode] = useState(null);
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -13,13 +14,13 @@ export default function AdminLogin({ onLoginSuccess, onBackToStore }) {
     setError('');
     setLoading(true);
     try {
-      const data = await api.login({ email: email.trim(), password });
+      const data = await api.login({ email: email.trim(), password, adminCode, portal: 'admin' });
+      if (data.adminCodeRequired) return setAdminCode('');
       if (data.user?.role !== 'admin') {
         setError('Access denied. Admin privileges are required.');
         setLoading(false);
         return;
       }
-      localStorage.setItem('chefnavi_token', data.token);
       onLoginSuccess(data.user);
     } catch (err) {
       setError(err.message || 'Invalid admin credentials.');
@@ -52,6 +53,9 @@ export default function AdminLogin({ onLoginSuccess, onBackToStore }) {
         {error && <div className="error-banner">{error}</div>}
 
         <form onSubmit={handleSubmit}>
+          {adminCode !== null && <label>Administrator email code
+            <input inputMode="numeric" pattern="[0-9]{6}" required value={adminCode} onChange={e => setAdminCode(e.target.value)} />
+          </label>}
           <div className="form-group">
             <label>Admin Email / Username</label>
             <input

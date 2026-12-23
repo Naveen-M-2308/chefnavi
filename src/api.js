@@ -1,23 +1,23 @@
 import axios from 'axios';
 
 const http = axios.create({
+  timeout: 25000,
   baseURL: '/api',
-  headers: { 'Content-Type': 'application/json' },
+  withCredentials: true,
+  headers: { 'Content-Type': 'application/json', 'X-ChefNavi': '1' },
 });
 
-http.interceptors.request.use((config) => {
-  const token = localStorage.getItem('chefnavi_token');
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
-  }
-  return config;
-});
+// Retire script-readable access tokens from older versions.
+localStorage.removeItem('chefnavi_token');
 
-async function request(method, url, data, params) {
+async function request(method, url, data, params, headers) {
   try {
-    const res = await http.request({ method, url, data, params });
+    const res = await http.request({ method, url, data, params, headers });
     return res.data;
   } catch (err) {
+    if (err.response?.status === 401 && !url.startsWith('/auth/') && !url.includes('login') && !url.includes('payment')) {
+      window.dispatchEvent(new Event('session-expired'));
+    }
     const msg = err.response?.data?.message || err.message || 'Request failed';
     throw new Error(msg);
   }
@@ -42,6 +42,10 @@ export const api = {
   register: (payload) => request('POST', '/auth/register', payload),
   googleLogin: (credential) => request('POST', '/auth/google', { credential }),
   truecallerLogin: (payload) => request('POST', '/auth/truecaller', payload),
+  session: () => request('GET', '/auth/session'),
+  sessions: () => request('GET', '/auth/sessions'),
+  logout: all => request('POST', all ? '/auth/logout-all' : '/auth/logout'),
+  syncRefund: id => request('POST', '/admin/orders/' + id + '/refund'),
   me: () => request('GET', '/auth/me'),
 
   // Email OTP Auth
@@ -49,12 +53,20 @@ export const api = {
   verifyEmailOtp: (payload) => request('POST', '/otp/email/verify', payload),
 
   // Customer Orders, Addresses & Reviews
+  quote: (payload) => request('POST', '/orders/quote', payload),
   createRazorpayOrder: (payload) => request('POST', '/create-order', payload),
   verifyRazorpayPayment: (payload) => request('POST', '/verify-payment', payload),
-  placeOrder: (payload) => request('POST', '/orders', payload),
+  placeOrder: payload => request('POST', '/orders', payload),
   getMyOrders: () => request('GET', '/orders/my'),
+  locationRequests: () => request('GET', '/orders/location-requests'),
   clearMyOrders: () => request('DELETE', '/customer/orders'),
-  trackOrder: (orderNumber) => request('GET', `/orders/track/${encodeURIComponent(orderNumber)}`),
+  trackOrder: number => request('GET', '/orders/track/' + encodeURIComponent(number), undefined, undefined, guestHeaders(number)),
+  confirmDestination: (order, deliveryLocation) => request('PATCH', '/orders/' + order._id + '/destination',
+    { deliveryLocation }, undefined, guestHeaders(order.orderNumber)),
+  newDeliveryCode: order => request('POST', '/orders/' + order._id + '/otp', {}, undefined, guestHeaders(order.orderNumber)),
+  lookup: params => request('POST', '/maps/search', params),
+  calculateRoute: (params, orderNumber) => request('POST', '/maps/route', { ...params, orderNumber },
+    undefined, orderNumber ? guestHeaders(orderNumber) : {}),
   cancelMyOrder: (id) => request('PATCH', `/customer/orders/${id}/cancel`),
   updateProfile: (payload) => request('PUT', '/customer/profile', payload),
   getAddresses: () => request('GET', '/customer/addresses'),
@@ -76,20 +88,33 @@ export const api = {
   restaurantDeleteDish: (id) => request('DELETE', `/restaurants/me/dishes/${id}`),
   restaurantOrders: () => request('GET', '/restaurants/me/orders'),
   restaurantUpdateOrder: (id, status) => request('PATCH', `/restaurants/me/orders/${id}`, { status }),
+  restaurantRefreshPickupOtp: (id) => request('POST', `/restaurants/me/orders/${id}/pickup-otp/refresh`),
 
   // Delivery Partner Role
   registerDelivery: (payload) => request('POST', '/delivery/register', payload),
+  riderLogin: payload => request('POST', '/delivery/login', payload),
+  riderStatus: (online, fix = {}) => request('PATCH', '/delivery/me/status', { ...fix, online }),
+  riderFix: fix => request('PATCH', '/delivery/me/location', fix),
+  decline: id => request('POST', '/delivery/me/orders/' + id + '/decline', {}),
+  reportIssue: (id, reason) => request('POST', '/delivery/me/orders/' + id + '/issues', { reason }),
+  dispatch: () => request('GET', '/admin/dispatch'),
+  configure: data => request('PUT', '/admin/dispatch', data),
+  nearbyRiders: id => request('GET', '/admin/orders/' + id + '/nearby'),
+  resolve: (id, resolution) => request('POST', '/admin/orders/' + id + '/resolve', { resolution }),
+  adjust: (id, amount, reason) => request('POST', '/admin/delivery-partners/' + id + '/adjust', { amount, reason }),
   deliveryDashboard: () => request('GET', '/delivery/me/dashboard'),
   deliveryUpdateProfile: (payload) => request('PUT', '/delivery/me/profile', payload),
   deliveryAcceptOrder: (id) => request('POST', `/delivery/me/orders/${id}/accept`),
+  requestDestination: id => request('POST', '/delivery/me/orders/' + id + '/request-destination', {}),
   deliveryRejectOrder: (id, reason) => request('POST', `/delivery/me/orders/${id}/reject`, { reason }),
-  deliveryUpdateLocation: (id, lat, lng) =>
-    request('PATCH', `/delivery/me/orders/${id}/location`, { lat, lng }),
-  deliveryUpdateOrder: (id, deliveryStatus, deliveryOtp) =>
-    request('PATCH', `/delivery/me/orders/${id}`, { deliveryStatus, deliveryOtp }),
+  deliveryUpdateOrder: (id, deliveryStatus, details = {}) =>
+    request('PATCH', `/delivery/me/orders/${id}`, { ...details, deliveryStatus }),
 
   // Admin Role
   adminDashboard: () => request('GET', '/admin/dashboard'),
+  adminPendingPartners: () => request('GET', '/admin/pending-partners'),
+  adminApprovePartner: (userId) => request('PATCH', `/admin/partners/${userId}/approve`),
+  adminRejectPartner: (userId) => request('DELETE', `/admin/partners/${userId}/reject`),
   adminDishes: () => request('GET', '/admin/dishes'),
   createDish: (payload) => request('POST', '/dishes', payload),
   updateDish: (id, payload) => request('PUT', `/dishes/${id}`, payload),
@@ -118,3 +143,8 @@ export const api = {
   updateCoupon: (id, p) => request('PUT', `/admin/coupons/${id}`, p),
   deleteCoupon: (id) => request('DELETE', `/admin/coupons/${id}`),
 };
+
+function guestHeaders(number) {
+  const token = localStorage.getItem('order-' + number.toUpperCase());
+  return token ? { 'X-Order-Token': token } : {};
+}
