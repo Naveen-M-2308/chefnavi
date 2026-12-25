@@ -4,6 +4,9 @@ node_modules/
 # Environment variables (keep .env.example)
 .env
 .env.deploy
+deploy.env
+verceldepoly.env
+verceldeploy.env
 .env.local
 .env.*.local
 !.env.example
