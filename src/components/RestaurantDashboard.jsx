@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useDeliveryEvents } from '../useDeliveryEvents';
 import EntranceMap, { entrance } from './EntranceMap';
+import LocationPicker from './LocationPicker';
 
 const TABS = [
   { id: 'dashboard', label: 'Dashboard', icon: '📊' },
@@ -18,6 +19,8 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
   const [profile, setProfile] = useState(null);
   const [findingPickup, setFindingPickup] = useState(false);
   const [pickupMap, setPickupMap] = useState(false);
+  const [showLocationPicker, setShowLocationPicker] = useState(false);
+  const [locDetails, setLocDetails] = useState({});
   const [dishForm, setDishForm] = useState({
     name: '',
     category: 'Signature Bowls',
@@ -306,18 +309,30 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
                   })}>Clear pin</button>
                 </span>
               )}
-              <button type="button" className="btn btn-ghost" onClick={locatePickup} disabled={findingPickup}>
-                {findingPickup ? 'Getting location…' : 'Set pickup pin from GPS'}
+              <button type="button" className="btn btn-ghost" onClick={() => setShowLocationPicker((v) => !v)}>
+                📍 {showLocationPicker ? 'Hide Restaurant Location Picker' : 'Pin Restaurant Location'}
               </button>
-              <button type="button" className="btn btn-ghost" disabled={findingPickup} onClick={() => setPickupMap(true)}>
-                Select pickup on map
-              </button>
-              {pickupMap && <EntranceMap pickup value={{ ...profile.pickupLocation, street: profile.address, city: profile.city }}
-                onClose={() => setPickupMap(false)} onConfirm={picked => {
-                  setProfile(old => ({ ...old, pickupLocation: entrance(picked) }));
-                  setPickupMap(false);
-                  notify('Save the restaurant profile to update the pickup entrance.');
-                }} />}
+              {showLocationPicker && (
+                <LocationPicker
+                  value={{
+                    ...locDetails,
+                    street: locDetails.street ?? profile.address ?? '',
+                    city: locDetails.city ?? profile.city ?? '',
+                    lat: locDetails.lat ?? profile.pickupLocation?.lat,
+                    lng: locDetails.lng ?? profile.pickupLocation?.lng,
+                  }}
+                  onChange={(loc) => {
+                    setLocDetails(loc);
+                    const addr = loc.formattedAddress || [loc.houseNumber, loc.street, loc.village, loc.city, loc.district, loc.state, loc.postalCode].filter(Boolean).join(', ');
+                    setProfile((old) => ({
+                      ...old,
+                      address: addr || old.address,
+                      city: loc.city || old.city,
+                      pickupLocation: Number.isFinite(loc.lat) && Number.isFinite(loc.lng) ? { lat: loc.lat, lng: loc.lng } : old.pickupLocation,
+                    }));
+                  }}
+                />
+              )}
             </div>
             <button type="submit" className="btn btn-primary" disabled={findingPickup}>Save Profile</button>
           </form>
