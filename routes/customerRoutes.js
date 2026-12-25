@@ -11,17 +11,29 @@ const router = express.Router();
 
 router.use(requireAuth, require('../middleware/auth').requireRole('customer'));
 
+const avatarValid = (value) =>
+  value === '' ||
+  (typeof value === 'string' &&
+    ((value.length <= 500 && /^https?:\/\//i.test(value)) ||
+      (value.length < 360000 && /^data:image\/(jpeg|png|webp);base64,(\/9j\/|iVBORw0KGgo|UklGR)[a-zA-Z0-9+/=]+$/.test(value))));
+
 // Profile
 router.put('/profile', async (req, res) => {
   try {
     const { name, phone, address, gender, avatar } = req.body;
-    const update = { name, phone, address };
-    if (gender) update.gender = gender;
-    if (avatar !== undefined) update.avatar = avatar;
+    const update = {};
+    if (typeof name === 'string' && name.trim()) update.name = name.trim().slice(0, 120);
+    if (typeof phone === 'string') update.phone = phone.trim().slice(0, 30);
+    if (typeof address === 'string') update.address = address.trim().slice(0, 300);
+    if (['male', 'female', 'other', 'prefer_not_to_say', ''].includes(gender)) update.gender = gender;
+    if (avatar !== undefined) {
+      if (!avatarValid(avatar)) return res.status(400).json({ message: 'Invalid avatar format or size.' });
+      update.avatar = avatar;
+    }
     const user = await User.findByIdAndUpdate(
       req.user._id,
       update,
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     res.json({ user: user.toSafeJSON() });
   } catch (err) {
@@ -101,13 +113,31 @@ router.delete('/orders', async (req, res) => {
 router.post('/reviews', async (req, res) => {
   try {
     const { restaurantId, dishId, orderId, rating, comment } = req.body;
+    const score = Number(rating);
+    if (!Number.isFinite(score) || score < 1 || score > 5) {
+      return res.status(400).json({ message: 'Rating must be between 1 and 5.' });
+    }
+    if (orderId) {
+      if (!require('mongoose').Types.ObjectId.isValid(orderId)) {
+        return res.status(400).json({ message: 'Invalid order ID.' });
+      }
+      const owned = await Order.exists({ _id: orderId, user: req.user._id, status: 'Delivered' });
+      if (!owned) {
+        return res.status(403).json({ message: 'Only delivered orders you placed can be reviewed.' });
+      }
+    } else {
+      const hasDelivered = await Order.exists({ user: req.user._id, status: 'Delivered' });
+      if (!hasDelivered) {
+        return res.status(403).json({ message: 'Complete a delivered order before submitting a review.' });
+      }
+    }
     const review = await Review.create({
       user: req.user._id,
       restaurant: restaurantId || null,
       dish: dishId || null,
       order: orderId || null,
-      rating: Number(rating),
-      comment,
+      rating: score,
+      comment: typeof comment === 'string' ? comment.trim().slice(0, 600) : '',
     });
     res.status(201).json({ review });
   } catch (err) {

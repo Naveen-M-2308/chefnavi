@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { api } from '../api';
 
-export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess }) {
-  const [role, setRole] = useState('restaurant'); // 'restaurant' | 'delivery'
+export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess, initialRole = 'restaurant' }) {
+  const [role, setRole] = useState(initialRole); // 'restaurant' | 'delivery'
   const [mode, setMode] = useState('login'); // 'login' | 'register'
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');

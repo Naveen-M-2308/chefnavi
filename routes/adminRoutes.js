@@ -1,5 +1,4 @@
 const express = require('express');
-const XLSX = require('xlsx');
 const PDFDocument = require('pdfkit');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 const { validateObjectId, escapeRegex } = require('../middleware/security');
@@ -18,53 +17,108 @@ router.use(requireAuth, requireAdmin);
 // 1. Dashboard Overview
 router.get('/dashboard', async (_req, res) => {
   try {
-    const [orders, dishesCount, customersCount, restaurantsCount, categoriesCount, ridersCount] =
-      await Promise.all([
-        Order.find().sort({ createdAt: -1 }),
-        Dish.countDocuments(),
-        User.countDocuments({ role: 'customer' }),
-        Restaurant.countDocuments(),
-        Category.countDocuments(),
-        DeliveryPartner.countDocuments(),
-      ]);
+    const dayAgo = new Date(Date.now() - 86400000);
+    const [
+      agg,
+      recentOrders,
+      dishesCount,
+      customersCount,
+      restaurantsCount,
+      categoriesCount,
+      ridersCount,
+      securityEvents,
+    ] = await Promise.all([
+      Order.aggregate([
+        {
+          $group: {
+            _id: null,
+            totalOrders: { $sum: 1 },
+            totalRevenue: {
+              $sum: {
+                $cond: [
+                  { $and: [{ $ne: ['$status', 'Cancelled'] }, { $eq: ['$paymentStatus', 'Paid'] }] },
+                  { $ifNull: ['$total', 0] },
+                  0,
+                ],
+              },
+            },
+            refundReview: {
+              $sum: { $cond: [{ $in: ['$paymentStatus', ['Refund Pending', 'Refund Failed']] }, 1, 0] },
+            },
+            placed: { $sum: { $cond: [{ $eq: ['$status', 'Placed'] }, 1, 0] } },
+            preparing: { $sum: { $cond: [{ $eq: ['$status', 'Preparing'] }, 1, 0] } },
+            outForDelivery: { $sum: { $cond: [{ $eq: ['$status', 'Out for Delivery'] }, 1, 0] } },
+            delivered: { $sum: { $cond: [{ $eq: ['$status', 'Delivered'] }, 1, 0] } },
+            cancelled: { $sum: { $cond: [{ $eq: ['$status', 'Cancelled'] }, 1, 0] } },
+            upi: {
+              $sum: {
+                $cond: [
+                  { $and: [{ $ne: ['$status', 'Cancelled'] }, { $eq: ['$paymentStatus', 'Paid'] }, { $eq: ['$paymentMethod', 'UPI'] }] },
+                  { $ifNull: ['$total', 0] },
+                  0,
+                ],
+              },
+            },
+            card: {
+              $sum: {
+                $cond: [
+                  { $and: [{ $ne: ['$status', 'Cancelled'] }, { $eq: ['$paymentStatus', 'Paid'] }, { $eq: ['$paymentMethod', 'Card'] }] },
+                  { $ifNull: ['$total', 0] },
+                  0,
+                ],
+              },
+            },
+            cod: {
+              $sum: {
+                $cond: [
+                  { $and: [{ $ne: ['$status', 'Cancelled'] }, { $eq: ['$paymentStatus', 'Paid'] }, { $eq: ['$paymentMethod', 'COD'] }] },
+                  { $ifNull: ['$total', 0] },
+                  0,
+                ],
+              },
+            },
+          },
+        },
+      ]),
+      Order.find().sort({ createdAt: -1 }).limit(6).lean(),
+      Dish.countDocuments(),
+      User.countDocuments({ role: 'customer' }),
+      Restaurant.countDocuments(),
+      Category.countDocuments(),
+      DeliveryPartner.countDocuments(),
+      require('../models/AuditEvent').countDocuments({
+        at: { $gte: dayAgo },
+        route: /^(admin|razorpay|verify-payment|create-order):/,
+        status: { $gte: 400 },
+      }),
+    ]);
 
-    const totalRevenue = orders
-      .filter((o) => o.status !== 'Cancelled' && o.paymentStatus === 'Paid')
-      .reduce((sum, o) => sum + (o.total || 0), 0);
-
-    const statusCounts = {
-      Placed: 0,
-      Preparing: 0,
-      'Out for Delivery': 0,
-      Delivered: 0,
-      Cancelled: 0,
-    };
-    const paymentBreakdown = { UPI: 0, Card: 0, COD: 0 };
-
-    for (const o of orders) {
-      if (statusCounts[o.status] !== undefined) statusCounts[o.status] += 1;
-      if (o.status !== 'Cancelled' && o.paymentStatus === 'Paid' && paymentBreakdown[o.paymentMethod] !== undefined) {
-        paymentBreakdown[o.paymentMethod] += o.total || 0;
-      }
-    }
-
+    const s = agg[0] || {};
     res.json({
       stats: {
-        securityEvents: await require('../models/AuditEvent').countDocuments({
-          at: { $gte: new Date(Date.now() - 86400000) }, route: /^(admin|razorpay|verify-payment|create-order):/, status: { $gte: 400 },
-        }),
-        refundReview: orders.filter(o => ['Refund Pending','Refund Failed'].includes(o.paymentStatus)).length,
-        totalRevenue,
-        totalOrders: orders.length,
+        securityEvents,
+        refundReview: s.refundReview || 0,
+        totalRevenue: s.totalRevenue || 0,
+        totalOrders: s.totalOrders || 0,
         customersCount,
         dishesCount,
         restaurantsCount,
         categoriesCount,
         ridersCount,
       },
-      statusCounts,
-      paymentBreakdown,
-      recentOrders: orders.slice(0, 6),
+      statusCounts: {
+        Placed: s.placed || 0,
+        Preparing: s.preparing || 0,
+        'Out for Delivery': s.outForDelivery || 0,
+        Delivered: s.delivered || 0,
+        Cancelled: s.cancelled || 0,
+      },
+      paymentBreakdown: {
+        UPI: s.upi || 0,
+        Card: s.card || 0,
+        COD: s.cod || 0,
+      },
+      recentOrders,
     });
   } catch (err) {
     res.status(500).json({ message: 'Failed to load dashboard.', error: err.message });
@@ -85,6 +139,8 @@ router.get('/dishes', async (_req, res) => {
 router.get('/orders', async (req, res) => {
   try {
     const { status, search } = req.query;
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
+    const page = Math.max(1, Number(req.query.page) || 1);
     const filter = {};
     if (status && status !== 'All') filter.status = status;
     if (search && search.trim()) {
@@ -95,8 +151,11 @@ router.get('/orders', async (req, res) => {
         { 'customerInfo.phone': rx },
       ];
     }
-    const orders = await Order.find(filter).sort({ createdAt: -1 });
-    res.json({ orders });
+    const [orders, total] = await Promise.all([
+      Order.find(filter).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit).lean(),
+      Order.countDocuments(filter),
+    ]);
+    res.json({ orders, total, page, limit });
   } catch (err) {
     res.status(500).json({ message: 'Failed to fetch orders.', error: err.message });
   }
@@ -162,7 +221,7 @@ router.get('/dispatch', handler(async (req, res) => {
 router.put('/dispatch', handler(async (req, res) => {
   const { radiusKm, countdown, payout } = req.body;
   check([radiusKm,countdown,payout].every(Number.isFinite) && Number.isInteger(countdown), 'Enter valid dispatch settings.');
-  const config = await Settings.findByIdAndUpdate('dispatch', { radiusKm, countdown, payout }, { new: true, upsert: true, runValidators: true });
+  const config = await Settings.findByIdAndUpdate('dispatch', { radiusKm, countdown, payout }, { returnDocument: 'after', upsert: true, runValidators: true });
   res.json({ config });
 }));
 router.get('/orders/:id/nearby', validateObjectId, handler(async (req, res) => {
@@ -175,7 +234,7 @@ router.post('/orders/:id/resolve', validateObjectId, handler(async (req, res) =>
   check(resolution && resolution.length <= 500, 'Enter a resolution.');
   const order = await Order.findOneAndUpdate({ _id: req.params.id, issues: { $elemMatch: { resolvedAt: null } } },
     { $set: { 'issues.$[open].resolution': resolution, 'issues.$[open].resolvedAt': new Date() } },
-    { new: true, arrayFilters: [{ 'open.resolvedAt': null }] });
+    { returnDocument: 'after', arrayFilters: [{ 'open.resolvedAt': null }] });
   check(order, 'No open issues.', 409);
   changed(order);
   res.json({ order });
@@ -185,46 +244,52 @@ router.post('/delivery-partners/:id/adjust', validateObjectId, handler(async (re
   check(Number.isSafeInteger(amount) && amount && Math.abs(amount) <= 100000 && typeof reason === 'string' &&
     reason.trim() && reason.length <= 180, 'Enter a whole rupee adjustment and reason.');
   const rider = await DeliveryPartner.findOneAndUpdate({ _id: req.params.id, earnings: { $gte: -amount } },
-    { $inc: { earnings: amount }, $push: { adjustments: { amount, reason, at: new Date(), admin: req.user._id } } }, { new: true });
+    { $inc: { earnings: amount }, $push: { adjustments: { amount, reason, at: new Date(), admin: req.user._id } } }, { returnDocument: 'after' });
   check(rider, 'Invalid rider or negative balance.', 409);
   refreshRider(rider.id);
   res.json({ earnings: rider.earnings });
 }));
 
+function csvCell(value) {
+  let str = String(value ?? '').replace(/\r?\n/g, ' ');
+  if (/^[=+\-@\t\r]/.test(str)) str = "'" + str;
+  return '"' + str.replace(/"/g, '""') + '"';
+}
+
 router.get('/orders/export/excel', async (_req, res) => {
   try {
-    const orders = await Order.find().sort({ createdAt: -1 });
-    const rows = orders.map((o) => ({
-      'Order #': o.orderNumber,
-      Date: new Date(o.createdAt).toLocaleString(),
-      Customer: o.customerInfo?.name || '',
-      Phone: o.customerInfo?.phone || '',
-      Address: `${o.customerInfo?.address || ''}, ${o.customerInfo?.city || ''}`,
-      Items: o.items.map((i) => `${i.quantity}x ${i.name}`).join('; '),
-      Subtotal: o.subtotal,
-      Discount: o.discount || 0,
-      Tax: o.tax,
-      Delivery: o.deliveryFee,
-      Total: o.total,
-      'Payment Method': o.paymentMethod,
-      'Payment Status': o.paymentStatus || 'Paid',
-      'Order Status': o.status,
-      Rider: o.deliveryPartner?.name || 'Unassigned',
-    }));
+    const orders = await Order.find().sort({ createdAt: -1 }).limit(5000).lean();
+    const headers = [
+      'Order #', 'Date', 'Customer', 'Phone', 'Address', 'Items',
+      'Subtotal', 'Discount', 'Tax', 'Delivery', 'Total',
+      'Payment Method', 'Payment Status', 'Order Status', 'Rider',
+    ];
+    const lines = [headers.map(csvCell).join(',')];
+    for (const o of orders) {
+      lines.push([
+        o.orderNumber,
+        new Date(o.createdAt).toLocaleString(),
+        o.customerInfo?.name || '',
+        o.customerInfo?.phone || '',
+        `${o.customerInfo?.address || ''}, ${o.customerInfo?.city || ''}`,
+        (o.items || []).map((i) => `${i.quantity}x ${i.name}`).join('; '),
+        o.subtotal,
+        o.discount || 0,
+        o.tax,
+        o.deliveryFee,
+        o.total,
+        o.paymentMethod,
+        o.paymentStatus || 'Paid',
+        o.status,
+        o.deliveryPartner?.name || 'Unassigned',
+      ].map(csvCell).join(','));
+    }
 
-    const worksheet = XLSX.utils.json_to_sheet(rows);
-    const workbook = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(workbook, worksheet, 'CHEFNAVI Orders');
-    const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' });
-
-    res.setHeader(
-      'Content-Type',
-      'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    );
-    res.setHeader('Content-Disposition', 'attachment; filename="chefnavi-orders.xlsx"');
-    res.send(buffer);
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="chefnavi-orders.csv"');
+    res.send('\uFEFF' + lines.join('\r\n'));
   } catch (err) {
-    res.status(500).json({ message: 'Excel export failed.', error: err.message });
+    res.status(500).json({ message: 'Order export failed.', error: err.message });
   }
 });
 
@@ -321,22 +386,25 @@ router.get('/payments', async (_req, res) => {
 });
 
 // 7. Customer Management
-router.get('/customers', async (_req, res) => {
+router.get('/customers', async (req, res) => {
   try {
-    const [users, orders] = await Promise.all([
-      User.find({ role: 'customer' }).sort({ createdAt: -1 }),
-      Order.find(),
+    const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 100));
+    const page = Math.max(1, Number(req.query.page) || 1);
+    const [users, agg] = await Promise.all([
+      User.find({ role: 'customer' }).sort({ createdAt: -1 }).skip((page - 1) * limit).limit(limit),
+      Order.aggregate([
+        { $match: { user: { $ne: null } } },
+        {
+          $group: {
+            _id: '$user',
+            count: { $sum: 1 },
+            spent: { $sum: { $cond: [{ $ne: ['$status', 'Cancelled'] }, { $ifNull: ['$total', 0] }, 0] } },
+          },
+        },
+      ]),
     ]);
 
-    const orderStats = new Map();
-    for (const o of orders) {
-      if (!o.user) continue;
-      const key = String(o.user);
-      const curr = orderStats.get(key) || { count: 0, spent: 0 };
-      curr.count += 1;
-      if (o.status !== 'Cancelled') curr.spent += o.total || 0;
-      orderStats.set(key, curr);
-    }
+    const orderStats = new Map(agg.map((row) => [String(row._id), { count: row.count, spent: row.spent }]));
 
     const customers = users.map((u) => {
       const stat = orderStats.get(String(u._id)) || { count: 0, spent: 0 };
@@ -347,7 +415,7 @@ router.get('/customers', async (_req, res) => {
       };
     });
 
-    res.json({ customers });
+    res.json({ customers, page, limit });
   } catch (err) {
     res.status(500).json({ message: 'Failed to load customers.', error: err.message });
   }
@@ -359,7 +427,7 @@ router.patch('/customers/:id', validateObjectId, async (req, res) => {
     const user = await User.findOneAndUpdate(
       { _id: req.params.id, role: 'customer' },
       { isActive: req.body.isActive },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!user) return res.status(404).json({ message: 'Customer not found.' });
     if (!user.isActive) {
@@ -372,8 +440,12 @@ router.patch('/customers/:id', validateObjectId, async (req, res) => {
   }
 });
 
-// Helper for simple CRUD resources
-function registerCrud(pathName, Model, sortObj = { createdAt: -1 }) {
+// Helper for simple CRUD resources with explicit field whitelisting
+function pickFields(body, allowedFields) {
+  return Object.fromEntries(allowedFields.filter((k) => Object.hasOwn(body, k)).map((k) => [k, body[k]]));
+}
+
+function registerCrud(pathName, Model, sortObj = { createdAt: -1 }, allowedFields = []) {
   router.get(pathName, async (_req, res) => {
     try {
       const items = await Model.find().sort(sortObj);
@@ -385,7 +457,7 @@ function registerCrud(pathName, Model, sortObj = { createdAt: -1 }) {
 
   router.post(pathName, async (req, res) => {
     try {
-      const item = await Model.create(req.body);
+      const item = await Model.create(pickFields(req.body, allowedFields));
       res.status(201).json({ item });
     } catch (err) {
       res.status(400).json({ message: `Failed to create ${pathName}.`, error: err.message });
@@ -394,8 +466,8 @@ function registerCrud(pathName, Model, sortObj = { createdAt: -1 }) {
 
   router.put(`${pathName}/:id`, validateObjectId, async (req, res) => {
     try {
-      const item = await Model.findByIdAndUpdate(req.params.id, req.body, {
-        new: true,
+      const item = await Model.findByIdAndUpdate(req.params.id, pickFields(req.body, allowedFields), {
+        returnDocument: 'after',
         runValidators: true,
       });
       if (!item) return res.status(404).json({ message: 'Record not found.' });
@@ -416,10 +488,20 @@ function registerCrud(pathName, Model, sortObj = { createdAt: -1 }) {
   });
 }
 
-registerCrud('/restaurants', Restaurant);
-registerCrud('/categories', Category, { sortOrder: 1, name: 1 });
-registerCrud('/delivery-partners', DeliveryPartner);
-registerCrud('/coupons', Coupon);
+registerCrud('/restaurants', Restaurant, { createdAt: -1 }, [
+  'name', 'branchCode', 'address', 'city', 'phone', 'openHours', 'cuisineType',
+  'isOpen', 'isApproved', 'image', 'fssaiNumber', 'pickupLocation', 'geo',
+]);
+registerCrud('/categories', Category, { sortOrder: 1, name: 1 }, [
+  'name', 'slug', 'icon', 'description', 'sortOrder', 'isActive',
+]);
+registerCrud('/delivery-partners', DeliveryPartner, { createdAt: -1 }, [
+  'name', 'phone', 'vehicleType', 'vehicleNumber', 'zone', 'status',
+  'drivingLicence', 'bankDetails', 'profileImage',
+]);
+registerCrud('/coupons', Coupon, { createdAt: -1 }, [
+  'code', 'description', 'discountPercent', 'minOrderAmount', 'maxDiscount', 'isActive', 'expiresAt',
+]);
 
 router.get('/pending-partners', async (_req, res) => {
   try {
@@ -440,7 +522,7 @@ router.patch('/partners/:userId/approve', async (req, res) => {
     const user = await User.findOneAndUpdate(
       { _id: req.params.userId, isActive: true, partnerApproved: false, role: { $in: ['delivery','restaurant'] } },
       { partnerApproved: true },
-      { new: true }
+      { returnDocument: 'after' }
     );
     if (!user) return res.status(404).json({ message: 'Partner user not found.' });
     if (user.restaurantId) await Restaurant.updateOne({ _id: user.restaurantId }, { isApproved: true });

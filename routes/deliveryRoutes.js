@@ -90,7 +90,7 @@ router.put('/me/profile', handler(async (req, res) => {
   }
   if (update.phone) check(/^\+?[0-9 -]{8,18}$/.test(clean(update.phone)), 'Invalid phone.');
   if (update.profileImage && update.profileImage !== req.rider.profileImage) check(photoValid(update.profileImage), 'Invalid photo.');
-  const partner = await Partner.findByIdAndUpdate(req.rider._id, { $set: update }, { new: true, runValidators: true });
+  const partner = await Partner.findByIdAndUpdate(req.rider._id, { $set: update }, { returnDocument: 'after', runValidators: true });
   await User.updateOne({ _id: req.user._id }, { name: partner.name, phone: partner.phone });
   res.json({ partner });
 }));
@@ -109,7 +109,7 @@ router.patch('/me/status', handler(async (req, res) => {
   check(!busy || online, 'Complete or release your delivery before going offline.', 409);
   const update = online ? { status: busy ? 'On Delivery' : 'Available', ...validFix(req.body) } :
     { $set: { status: 'Offline' }, $unset: { geo: 1, location: 1, lastFix: 1 } };
-  const partner = await Partner.findByIdAndUpdate(req.rider._id, update, { new: true, runValidators: true });
+  const partner = await Partner.findByIdAndUpdate(req.rider._id, update, { returnDocument: 'after', runValidators: true });
   changed(null, 'gps');
   res.json({ partner });
 }));
@@ -164,7 +164,7 @@ router.post('/me/orders/:id/request-destination', validateObjectId, handler(asyn
   const update = { $set: { locationRequestedAt: new Date() } };
   const saved = await Order.findOneAndUpdate({
     ...unchangedDestination(original), ...own(req), locationRequestedAt: original.locationRequestedAt ?? null,
-  }, update, { new: true, runValidators: true });
+  }, update, { returnDocument: 'after', runValidators: true });
   if (saved) changed(saved, 'pin-request');
   const order = saved || await Order.findOne(assigned(req));
   check(order, 'This delivery is no longer active.', 409);
@@ -174,7 +174,7 @@ router.post('/me/orders/:id/request-destination', validateObjectId, handler(asyn
 router.post('/me/orders/:id/issues', validateObjectId, handler(async (req, res) => {
   const reason = clean(req.body.reason);
   check(reason && reason.length <= 500, 'Enter an issue under 500 characters.');
-  const order = await Order.findOneAndUpdate(assigned(req), { $push: { issues: { reason, at: new Date() } } }, { new: true });
+  const order = await Order.findOneAndUpdate(assigned(req), { $push: { issues: { reason, at: new Date() } } }, { returnDocument: 'after' });
   check(order, 'Active delivery not found.', 404);
   changed(order);
   res.json({ order: safeOrder(order) });
@@ -265,7 +265,7 @@ router.patch('/me/orders/:id', validateObjectId, otpLimit, handler(async (req, r
       payout: current.payout ?? (await settings()).payout });
     update.$unset = { activeRider: 1, riderLocation: 1, otpNonce: 1, deliveryOtp: 1 };
   }
-  const order = await Order.findOneAndUpdate(filter, update, { new: true, runValidators: true });
+  const order = await Order.findOneAndUpdate(filter, update, { returnDocument: 'after', runValidators: true });
   check(order, 'The order or OTP has changed. Refresh and retry.', 409);
   if (next === 'Delivered') {
     await Partner.updateOne({ _id: req.rider._id }, { $inc: { completedDeliveries: 1, earnings: order.payout }, $set: { status: 'Available' } });

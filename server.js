@@ -1,5 +1,6 @@
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
+const mongoose = require('mongoose');
 const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
@@ -80,7 +81,27 @@ app.use(sanitizeInput);
 app.use('/api', apiLimiter);
 
 app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', service: 'CHEFNAVI API', timestamp: new Date().toISOString() });
+  const dbReady = mongoose.connection.readyState === 1;
+  res.json({
+    status: 'ok',
+    service: 'CHEFNAVI API',
+    db: dbReady ? 'connected' : 'disconnected',
+    timestamp: new Date().toISOString(),
+  });
+});
+
+app.get('/api/health/ready', async (_req, res) => {
+  try {
+    if (mongoose.connection.readyState !== 1) {
+      await ensureReady();
+    }
+    if (mongoose.connection.readyState !== 1) {
+      return res.status(503).json({ status: 'unavailable', db: 'disconnected' });
+    }
+    res.json({ status: 'ready', db: 'connected', timestamp: new Date().toISOString() });
+  } catch {
+    res.status(503).json({ status: 'unavailable', db: 'disconnected' });
+  }
 });
 
 app.use('/api/auth', (req,res,next) => req.method === 'GET' || req.path.startsWith('/logout') ? next() : authLimiter(req,res,next), authRoutes);
@@ -110,9 +131,11 @@ function ensureReady() {
   if (!readyPromise) {
     readyPromise = (async () => {
       await connectDB();
-      await Promise.all([require('./models/CheckoutAttempt').init(), require('./models/Session').init(), require('./models/Order').init(), require('./models/DeliveryPartner').init(),
-        require('./models/Restaurant').init(), require('./models/Dispatch').Offer.init()]);
-      await seedDatabase();
+      if (!production) {
+        await Promise.all([require('./models/CheckoutAttempt').init(), require('./models/Session').init(), require('./models/Order').init(), require('./models/DeliveryPartner').init(),
+          require('./models/Restaurant').init(), require('./models/Dispatch').Offer.init()]);
+        await seedDatabase();
+      }
     })().catch((err) => {
       readyPromise = null;
       throw err;

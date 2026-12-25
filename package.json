@@ -2,6 +2,9 @@
   "name": "chefnavi",
   "version": "1.0.0",
   "private": true,
+  "engines": {
+    "node": "24.x"
+  },
   "description": "CHEFNAVI Food E-Commerce (Single Root: React + Node/Express + MongoDB)",
   "scripts": {
     "check:maps": "node scripts/check-maps.js",
@@ -31,7 +34,7 @@
     "jsonwebtoken": "^9.0.2",
     "leaflet": "^1.9.4",
     "leaflet-rotate": "^0.2.8",
-    "mongoose": "^8.9.5",
+    "mongoose": "^9.13.6",
     "nodemailer": "^10.6.4",
     "pdfkit": "^0.16.0",
     "razorpay": "^2.9.8",
@@ -40,8 +43,7 @@
     "react-icons": "^5.7.0",
     "react-router-dom": "^7.18.7",
     "socket.io": "^4.8.4",
-    "socket.io-client": "^4.8.4",
-    "xlsx": "^0.18.5"
+    "socket.io-client": "^4.8.4"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.3.5",

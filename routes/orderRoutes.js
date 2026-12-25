@@ -51,7 +51,7 @@ router.patch('/:id/destination', optionalAuth, validateObjectId, handler(async (
   const updated = await Order.findOneAndUpdate(unchangedDestination(order),
     { $set: { deliveryLocation, customerLocation: latLng(deliveryLocation),
       'customerInfo.address': deliveryLocation.formattedAddress, 'customerInfo.city': deliveryLocation.city },
-      $unset: { locationRequestedAt: 1 } }, { new: true, runValidators: true }).select('+otpNonce');
+      $unset: { locationRequestedAt: 1 } }, { returnDocument: 'after', runValidators: true }).select('+otpNonce');
   check(updated, 'Order updated. Reload before confirming the pin.', 409);
   changed(updated, 'destination');
   res.json({ order: safeOrder(updated, true) });
@@ -64,7 +64,7 @@ router.post('/:id/otp', optionalAuth, validateObjectId, authLimiter, handler(asy
   check(destinationPoint(order), 'Confirm your entrance first.', 409);
   const updated = await Order.findOneAndUpdate({ _id: order._id, status: active, deliveryStatus: { $in: ['On the Way','Arrived at Customer'] },
     $or: [{ otpExpiresAt: null }, { otpExpiresAt: { $lte: new Date(Date.now() + 29 * 60000) } }] },
-    { $set: issueOtp(), $unset: { deliveryOtp: 1 } }, { new: true }).select('+otpNonce');
+    { $set: issueOtp(), $unset: { deliveryOtp: 1 } }, { returnDocument: 'after' }).select('+otpNonce');
   check(updated, 'Wait a minute between OTP requests during an active delivery.', 429);
   changed(updated);
   res.json({ order: safeOrder(updated, true) });

@@ -49,3 +49,6 @@ backend/.mongodb-binaries/
 
 # Vercel
 .vercel
+
+.vercel
+.env*

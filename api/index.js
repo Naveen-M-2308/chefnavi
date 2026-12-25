@@ -2,6 +2,9 @@ const { app, ensureReady } = require('../server');
 
 module.exports = async (req, res) => {
   try {
+    if (req.url === '/api/health' || req.url.startsWith('/api/health?')) {
+      return app(req, res);
+    }
     await ensureReady();
     return app(req, res);
   } catch (err) {

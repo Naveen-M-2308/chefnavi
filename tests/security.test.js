@@ -153,4 +153,28 @@ test('Checkout, permissions, sessions and signed gateway notifications', async t
     assert.equal((await Order.findById(order.id)).paymentStatus, 'Refunded');
     await api(admin, 'POST', '/admin/orders/' + order.id + '/refund', {}, 409);
   });
+  await t.test('admin and dish CRUD endpoints ignore mass-assigned protected fields', async () => {
+    const createdDish = await api(admin, 'POST', '/dishes', {
+      name: 'Whitelist Dish',
+      slug: 'whitelist-dish-' + Date.now(),
+      description: 'Test',
+      category: 'Signature Bowls',
+      price: 250,
+      image: 'https://example.com/dish.jpg',
+      rating: 1.2,
+      reviewCount: 9999,
+    }, 201);
+    assert.notEqual(createdDish.dish.rating, 1.2);
+    assert.notEqual(createdDish.dish.reviewCount, 9999);
+    const createdRider = await api(admin, 'POST', '/admin/delivery-partners', {
+      name: 'Whitelist Rider',
+      phone: '+91 90000 00001',
+      vehicleType: 'EV',
+      vehicleNumber: 'TN-38-WL-0001',
+      earnings: 999999,
+      completedDeliveries: 5000,
+    }, 201);
+    assert.equal(createdRider.item.earnings || 0, 0);
+    assert.equal(createdRider.item.completedDeliveries || 0, 0);
+  });
 });

@@ -1,3 +1,10 @@
+function thumbUrl(src) {
+  if (typeof src === 'string' && src.includes('images.unsplash.com')) {
+    return src.replace(/([?&])w=\d+/, '$1w=480').replace(/([?&])q=\d+/, '$1q=75');
+  }
+  return src;
+}
+
 export default function PopularGallery({ dishes, onSelectDish }) {
   if (!dishes || dishes.length === 0) return null;
 
@@ -26,8 +33,12 @@ export default function PopularGallery({ dishes, onSelectDish }) {
             >
               <div style={{ height: 155, overflow: 'hidden' }}>
                 <img
-                  src={dish.image}
+                  src={thumbUrl(dish.image)}
                   alt={dish.name}
+                  width={260}
+                  height={155}
+                  loading="lazy"
+                  decoding="async"
                   style={{ width: '100%', height: '100%', objectFit: 'cover' }}
                 />
               </div>

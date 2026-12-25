@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from './api';
 import Navbar from './components/Navbar';
 import DishCard from './components/DishCard';
@@ -7,14 +8,17 @@ import AuthModal from './components/AuthModal';
 import OrdersModal from './components/OrdersModal';
 import DishModal from './components/DishModal';
 import Footer from './components/Footer';
-import AdminPanel from './components/AdminPanel';
-import RestaurantDashboard from './components/RestaurantDashboard';
-import DeliveryDashboard from './components/DeliveryDashboard';
-import PartnerPortalModal from './components/PartnerPortalModal';
 import ProfileModal from './components/ProfileModal';
 import ContactModal from './components/ContactModal';
 import OffersModal from './components/OffersModal';
 import PopularGallery from './components/PopularGallery';
+import ErrorBoundary from './components/ErrorBoundary';
+
+const AdminPanel = lazy(() => import('./components/AdminPanel'));
+const AdminLogin = lazy(() => import('./components/AdminLogin'));
+const RestaurantDashboard = lazy(() => import('./components/RestaurantDashboard'));
+const DeliveryDashboard = lazy(() => import('./components/DeliveryDashboard'));
+const PartnerPortalModal = lazy(() => import('./components/PartnerPortalModal'));
 
 const CATEGORIES = [
   'All',
@@ -60,6 +64,9 @@ export default function App() {
   const [theme, setTheme] = useState(() => localStorage.getItem('chefnavi_theme') || 'light');
 
   const [user, setUser] = useState(null);
+  const [sessionChecked, setSessionChecked] = useState(false);
+  const location = useLocation();
+  const navigate = useNavigate();
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -77,7 +84,8 @@ export default function App() {
       setUser(user);
       if (user.role === 'delivery') setRoleView('delivery');
       if (user.role === 'admin') setAdminOpen(true);
-    }).catch(() => setError('Unable to restore session. Reconnect and reload.'));
+    }).catch(() => setError('Unable to restore session. Reconnect and reload.'))
+      .finally(() => { if (active) setSessionChecked(true); });
     return () => { active = false; };
   }, []);
 
@@ -188,30 +196,149 @@ export default function App() {
       .catch(() => {});
   }
 
+  const routeFallback = <div style={{ minHeight: '60vh', display: 'grid', placeItems: 'center' }}><p>Loading…</p></div>;
+
+  if (location.pathname === '/admin') {
+    if (!sessionChecked) return routeFallback;
+    return (
+      <ErrorBoundary>
+        <Suspense fallback={routeFallback}>
+          {user?.role === 'admin' ? (
+            <AdminPanel
+              onClose={() => { setAdminOpen(false); navigate('/'); }}
+              onDataChanged={refreshDishes}
+            />
+          ) : (
+            <AdminLogin
+              onLoginSuccess={(loggedInUser) => {
+                setUser(loggedInUser);
+                setAdminOpen(true);
+              }}
+              onBackToStore={() => navigate('/')}
+            />
+          )}
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
+
+  if (location.pathname === '/delivery') {
+    if (!sessionChecked) return routeFallback;
+    if (user?.role === 'delivery') {
+      return (
+        <ErrorBoundary>
+          <Suspense fallback={routeFallback}>
+            <DeliveryDashboard
+              onClose={() => { setRoleView(null); navigate('/'); }}
+              onLogout={handleLogout}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      );
+    }
+    return (
+      <ErrorBoundary>
+        <Suspense fallback={routeFallback}>
+          <PartnerPortalModal
+            isOpen
+            initialRole="delivery"
+            onClose={() => navigate('/')}
+            onAuthSuccess={(loggedInUser) => {
+              setUser(loggedInUser);
+              if (loggedInUser?.role === 'delivery') setRoleView('delivery');
+              else if (loggedInUser?.role === 'restaurant') navigate('/restaurant');
+            }}
+          />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
+
+  if (location.pathname === '/restaurant') {
+    if (!sessionChecked) return routeFallback;
+    if (user?.role === 'restaurant') {
+      return (
+        <ErrorBoundary>
+          <Suspense fallback={routeFallback}>
+            <RestaurantDashboard
+              onClose={() => { setRoleView(null); navigate('/'); }}
+              onLogout={handleLogout}
+            />
+          </Suspense>
+        </ErrorBoundary>
+      );
+    }
+    return (
+      <ErrorBoundary>
+        <Suspense fallback={routeFallback}>
+          <PartnerPortalModal
+            isOpen
+            initialRole="restaurant"
+            onClose={() => navigate('/')}
+            onAuthSuccess={(loggedInUser) => {
+              setUser(loggedInUser);
+              if (loggedInUser?.role === 'restaurant') setRoleView('restaurant');
+              else if (loggedInUser?.role === 'delivery') navigate('/delivery');
+            }}
+          />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
+
+  if (location.pathname !== '/') {
+    return (
+      <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', padding: 24 }}>
+        <div className="modal" style={{ maxWidth: 440, textAlign: 'center' }}>
+          <h1 style={{ margin: '0 0 8px', fontSize: 42 }}>404</h1>
+          <h2 style={{ margin: '0 0 8px' }}>Page Not Found</h2>
+          <p style={{ color: 'var(--ink-muted)', fontSize: 14, margin: '0 0 18px' }}>
+            The page you requested does not exist on CHEFNAVI.
+          </p>
+          <button type="button" className="btn btn-primary" onClick={() => navigate('/')}>
+            Back to CHEFNAVI Menu
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   if (adminOpen && user?.role === 'admin') {
     return (
-      <AdminPanel
-        onClose={() => setAdminOpen(false)}
-        onDataChanged={refreshDishes}
-      />
+      <ErrorBoundary>
+        <Suspense fallback={routeFallback}>
+          <AdminPanel
+            onClose={() => setAdminOpen(false)}
+            onDataChanged={refreshDishes}
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
   if (roleView === 'restaurant' && user?.role === 'restaurant') {
     return (
-      <RestaurantDashboard
-        onClose={() => setRoleView(null)}
-        onLogout={handleLogout}
-      />
+      <ErrorBoundary>
+        <Suspense fallback={routeFallback}>
+          <RestaurantDashboard
+            onClose={() => setRoleView(null)}
+            onLogout={handleLogout}
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
   if (roleView === 'delivery' && user?.role === 'delivery') {
     return (
-      <DeliveryDashboard
-        onClose={() => setRoleView(null)}
-        onLogout={handleLogout}
-      />
+      <ErrorBoundary>
+        <Suspense fallback={routeFallback}>
+          <DeliveryDashboard
+            onClose={() => setRoleView(null)}
+            onLogout={handleLogout}
+          />
+        </Suspense>
+      </ErrorBoundary>
     );
   }
 
@@ -548,15 +675,19 @@ export default function App() {
         onAdd={addToCart}
       />
 
-      <PartnerPortalModal
-        isOpen={partnerOpen}
-        onClose={() => setPartnerOpen(false)}
-        onAuthSuccess={(loggedInUser) => {
-          setUser(loggedInUser);
-          if (loggedInUser?.role === 'restaurant') setRoleView('restaurant');
-          if (loggedInUser?.role === 'delivery') setRoleView('delivery');
-        }}
-      />
+      {partnerOpen && (
+        <Suspense fallback={null}>
+          <PartnerPortalModal
+            isOpen={partnerOpen}
+            onClose={() => setPartnerOpen(false)}
+            onAuthSuccess={(loggedInUser) => {
+              setUser(loggedInUser);
+              if (loggedInUser?.role === 'restaurant') setRoleView('restaurant');
+              if (loggedInUser?.role === 'delivery') setRoleView('delivery');
+            }}
+          />
+        </Suspense>
+      )}
 
       <ProfileModal
         isOpen={profileOpen}
@@ -590,23 +721,7 @@ export default function App() {
         rel="noopener noreferrer"
         aria-label="WhatsApp Support & Order"
         title="WhatsApp Queries & Order"
-        style={{
-          position: 'fixed',
-          bottom: 22,
-          right: 22,
-          zIndex: 55,
-          background: '#25D366',
-          color: '#fff',
-          borderRadius: 999,
-          padding: '12px 18px',
-          display: 'inline-flex',
-          alignItems: 'center',
-          gap: 8,
-          fontWeight: 700,
-          fontSize: 14,
-          textDecoration: 'none',
-          boxShadow: '0 10px 24px rgba(37, 211, 102, 0.35)',
-        }}
+        className="whatsapp-fab"
       >
         <svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true">
           <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91S17.5 2 12.04 2zm5.82 14.07c-.24.68-1.4 1.3-1.95 1.38-.52.08-1.18.11-1.9-.12-.44-.14-1-.33-1.72-.64-3.03-1.31-5-4.35-5.15-4.55-.15-.2-1.23-1.64-1.23-3.13 0-1.49.78-2.22 1.06-2.52.28-.3.61-.38.81-.38.2 0 .41 0 .59.01.19.01.44-.07.69.53.26.62.88 2.14.96 2.3.08.16.13.35.02.55-.11.2-.16.33-.32.51-.16.18-.34.4-.48.54-.16.16-.32.33-.14.65.18.32.81 1.34 1.74 2.17 1.2 1.07 2.21 1.4 2.53 1.56.32.16.51.13.7-.08.19-.21.81-.94 1.03-1.26.22-.32.43-.27.72-.16.29.11 1.85.87 2.17 1.03.32.16.53.24.61.37.08.13.08.76-.16 1.44z" />

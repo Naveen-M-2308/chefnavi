@@ -46,6 +46,7 @@ export default function Navbar({
   onOpenProfile,
 }) {
   const [openDropdown, setOpenDropdown] = useState(null);
+  const [mobileOpen, setMobileOpen] = useState(false);
   const closeTimerRef = useRef(null);
 
   function handleMouseEnter(id) {
@@ -181,6 +182,15 @@ export default function Navbar({
 
         <div className="nav-actions">
           <button
+            type="button"
+            className="btn btn-ghost mobile-menu-btn"
+            onClick={() => setMobileOpen((o) => !o)}
+            aria-label="Toggle Menu"
+            aria-expanded={mobileOpen}
+          >
+            {mobileOpen ? '✕' : '☰'}
+          </button>
+          <button
             className="btn btn-ghost"
             onClick={onToggleTheme}
             title="Toggle Light / Dark Mode"
@@ -209,7 +219,7 @@ export default function Navbar({
             </button>
           )}
 
-          {user && (
+          {(!user || user.role === 'customer') && (
             <button className="btn btn-primary" onClick={onOpenCart} aria-label="Cart" title="Cart">
               <FaShoppingCart size={16} />
               <span className="cart-badge">{cartCount}</span>
@@ -217,6 +227,40 @@ export default function Navbar({
           )}
         </div>
       </div>
+
+      {mobileOpen && (
+        <div className="mobile-drawer" role="region" aria-label="Mobile Navigation">
+          <div className="mobile-search">
+            <span className="nav-search-icon">🔍</span>
+            <input
+              type="text"
+              placeholder="Search dishes..."
+              value={search}
+              onChange={(e) => onSearchChange(e.target.value)}
+            />
+          </div>
+          <div className="mobile-nav-links">
+            {NAV_ITEMS.map((item) => (
+              <div key={item.id}>
+                <button
+                  type="button"
+                  className="mobile-nav-link"
+                  onClick={() => {
+                    if (item.children) {
+                      onNavAction('sub', item.children[0].action);
+                    } else {
+                      onNavAction(item.id);
+                    }
+                    setMobileOpen(false);
+                  }}
+                >
+                  {item.label}
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
     </header>
     </>
   );

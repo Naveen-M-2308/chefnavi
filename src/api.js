@@ -121,7 +121,7 @@ export const api = {
   deleteDish: (id) => request('DELETE', `/dishes/${id}`),
   adminOrders: (params = {}) => request('GET', '/admin/orders', undefined, params),
   adminUpdateOrder: (id, payload) => request('PATCH', `/admin/orders/${id}`, payload),
-  exportOrdersExcel: () => downloadFile('/admin/orders/export/excel', 'chefnavi-orders.xlsx'),
+  exportOrdersExcel: () => downloadFile('/admin/orders/export/excel', 'chefnavi-orders.csv'),
   exportOrdersPdf: () => downloadFile('/admin/orders/export/pdf', 'chefnavi-orders-report.pdf'),
   adminPayments: () => request('GET', '/admin/payments'),
   adminCustomers: () => request('GET', '/admin/customers'),

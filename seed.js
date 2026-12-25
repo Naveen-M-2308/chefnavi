@@ -288,26 +288,30 @@ async function seedDatabase({ closeAfter = false } = {}) {
   if ((await Restaurant.countDocuments()) === 0) {
     await Restaurant.insertMany([
       {
-        name: 'CHEFNAVI Central Kitchen — Indiranagar',
+        name: 'CHEFNAVI Central Kitchen — RS Puram',
         branchCode: 'CN-IND-01',
-        address: '42 Indiranagar 100 Feet Rd',
-        city: 'Bengaluru',
-        phone: '+91 80 4123 9876',
+        address: '42 DB Road, RS Puram',
+        city: 'Coimbatore',
+        phone: '+91 422 412 9876',
         openHours: '10:00 AM – 11:30 PM',
         cuisineType: 'Multi-Cuisine Gourmet',
         rating: 4.9,
         isOpen: true,
+        pickupLocation: { lat: 11.0085, lng: 76.951 },
+        geo: { type: 'Point', coordinates: [76.951, 11.0085] },
       },
       {
-        name: 'CHEFNAVI Cloud Kitchen — Koramangala',
+        name: 'CHEFNAVI Cloud Kitchen — Gandhipuram',
         branchCode: 'CN-KOR-02',
-        address: '18 80 Feet Rd, 4th Block Koramangala',
-        city: 'Bengaluru',
-        phone: '+91 80 4199 2211',
+        address: '18 Crosscut Road, Gandhipuram',
+        city: 'Coimbatore',
+        phone: '+91 422 419 2211',
         openHours: '11:00 AM – 11:30 PM',
         cuisineType: 'Wood-Fired & Bowls',
         rating: 4.8,
         isOpen: true,
+        pickupLocation: { lat: 11.0183, lng: 76.9685 },
+        geo: { type: 'Point', coordinates: [76.9685, 11.0183] },
       },
     ]);
     console.log('[CHEFNAVI Seed] Inserted restaurants.');
@@ -323,9 +327,9 @@ async function seedDatabase({ closeAfter = false } = {}) {
 
   if ((await DeliveryPartner.countDocuments()) === 0) {
     await DeliveryPartner.insertMany([
-      { name: 'Karthik Rao', phone: '+91 98450 11223', vehicleType: 'EV', vehicleNumber: 'KA-03-EV-4412', zone: 'Indiranagar', status: 'Available', completedDeliveries: 148 },
-      { name: 'Meera Nair', phone: '+91 98451 33445', vehicleType: 'Scooter', vehicleNumber: 'KA-01-HM-8821', zone: 'Koramangala', status: 'On Delivery', completedDeliveries: 212 },
-      { name: 'Suresh Kumar', phone: '+91 98452 55667', vehicleType: 'Bike', vehicleNumber: 'KA-05-JX-1904', zone: 'HSR Layout', status: 'Available', completedDeliveries: 94 },
+      { name: 'Karthik Rao', phone: '+91 98450 11223', vehicleType: 'EV', vehicleNumber: 'TN-38-EV-4412', zone: 'RS Puram', status: 'Available', completedDeliveries: 148 },
+      { name: 'Meera Nair', phone: '+91 98451 33445', vehicleType: 'Scooter', vehicleNumber: 'TN-38-HM-8821', zone: 'Gandhipuram', status: 'On Delivery', completedDeliveries: 212 },
+      { name: 'Suresh Kumar', phone: '+91 98452 55667', vehicleType: 'Bike', vehicleNumber: 'TN-37-JX-1904', zone: 'Peelamedu', status: 'Available', completedDeliveries: 94 },
     ]);
     console.log('[CHEFNAVI Seed] Inserted delivery partners.');
   }
@@ -349,8 +353,8 @@ async function seedDatabase({ closeAfter = false } = {}) {
           customerInfo: {
             name: 'Aarav Sharma',
             phone: '+91 98765 43210',
-            address: '42 Indiranagar 100 Feet Rd',
-            city: 'Bengaluru',
+            address: '42 DB Road, RS Puram',
+            city: 'Coimbatore',
           },
           items: [
             { dish: sampleDishes[0]._id, name: sampleDishes[0].name, price: sampleDishes[0].price, quantity: 1, image: sampleDishes[0].image },
@@ -371,8 +375,8 @@ async function seedDatabase({ closeAfter = false } = {}) {
           customerInfo: {
             name: 'Priya Menon',
             phone: '+91 99001 77889',
-            address: '14th Main HAL 2nd Stage',
-            city: 'Bengaluru',
+            address: '14th Cross, Gandhipuram',
+            city: 'Coimbatore',
           },
           items: [
             { dish: sampleDishes[0]._id, name: sampleDishes[0].name, price: sampleDishes[0].price, quantity: 2, image: sampleDishes[0].image },

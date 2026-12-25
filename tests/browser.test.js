@@ -20,7 +20,11 @@ test('Responsive rider site, GPS, routes, reconnection and handoff', { timeout: 
   t.after(async () => { if (server.httpServer.listening) await server.close(); });
   const site = 'http://127.0.0.1:' + server.httpServer.address().port;
   const token = await register('browser');
-  const browser = await chromium.launch({ channel: process.env.CHROME_CHANNEL || 'chrome', headless: true });
+  const browser = await chromium.launch({
+    channel: process.env.CHROME_CHANNEL || 'chrome',
+    headless: true,
+    args: ['--use-gl=angle', '--use-angle=swiftshader'],
+  });
   t.after(async () => { if (browser.isConnected()) await browser.close(); });
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, geolocation: {
     latitude: origin.lat, longitude: origin.lng, accuracy: 7,
@@ -57,10 +61,20 @@ test('Responsive rider site, GPS, routes, reconnection and handoff', { timeout: 
       const tab = await browser.newPage({ viewport: mobile ? { width: 390, height: 844 } : { width: 1240, height: 850 },
         hasTouch: mobile, isMobile: mobile, permissions: ['geolocation'],
         geolocation: { latitude: 11.06, longitude: 76.99, accuracy: 6 } });
-      tab.setDefaultTimeout(16000);
+      tab.setDefaultTimeout(20000);
       tab.on('pageerror', err => errors.push(err.message));
+      await tab.route('**/*', r => {
+        const u = r.request().url();
+        if (/^https:\/\/(accounts\.google\.com|checkout\.razorpay\.com|fonts\.googleapis\.com|fonts\.gstatic\.com)/.test(u)) {
+          return r.abort();
+        }
+        return r.continue();
+      });
       await tab.context().addCookies([{ name: 'cn_session', value: account, url: site, httpOnly: true, sameSite: 'Lax' }]);
-      await tab.goto(site, { waitUntil: 'domcontentloaded' });
+      await Promise.all([
+        tab.waitForResponse(r => r.url().includes('/api/auth/session') && r.ok()),
+        tab.goto(site, { waitUntil: 'domcontentloaded' }),
+      ]);
       return tab;
     }
     const tracking = await rolePage(customer, true);

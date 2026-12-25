@@ -51,9 +51,17 @@ router.get('/:id', validateObjectId, async (req, res) => {
   }
 });
 
+const ALLOWED_DISH_FIELDS = [
+  'name', 'slug', 'description', 'category', 'price', 'originalPrice',
+  'prepTime', 'calories', 'isVeg', 'isSpicy', 'isFeatured', 'inStock',
+  'image', 'tags', 'restaurant',
+];
+const pickDish = (body) =>
+  Object.fromEntries(ALLOWED_DISH_FIELDS.filter((k) => Object.hasOwn(body, k)).map((k) => [k, body[k]]));
+
 router.post('/', requireAuth, requireAdmin, async (req, res) => {
   try {
-    const dish = await Dish.create(req.body);
+    const dish = await Dish.create(pickDish(req.body));
     res.status(201).json({ dish });
   } catch (err) {
     res.status(400).json({ message: 'Failed to create dish.', error: err.message });
@@ -62,7 +70,7 @@ router.post('/', requireAuth, requireAdmin, async (req, res) => {
 
 router.put('/:id', requireAuth, requireAdmin, validateObjectId, async (req, res) => {
   try {
-    const dish = await Dish.findByIdAndUpdate(req.params.id, req.body, { new: true, runValidators: true });
+    const dish = await Dish.findByIdAndUpdate(req.params.id, pickDish(req.body), { returnDocument: 'after', runValidators: true });
     if (!dish) return res.status(404).json({ message: 'Dish not found.' });
     res.json({ dish });
   } catch (err) {

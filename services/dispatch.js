@@ -56,7 +56,7 @@ async function nearbyOrders(partner, config) {
     try {
       if (!offer) offer = await Offer.findOneAndUpdate(key, { $setOnInsert: {
         expiresAt: new Date(now + config.countdown * 1000), payout: config.payout, state: 'sent',
-      } }, { upsert: true, new: true, timestamps: false });
+      } }, { upsert: true, returnDocument: 'after', timestamps: false });
     } catch (err) {
       if (err.code !== 11000) throw err;
       offer = await Offer.findOne(key);
@@ -85,7 +85,7 @@ async function assign(orderId, riderId, manual = false) {
   check(!busy, 'Finish the current delivery first.', 409);
   const round = candidate.dispatchRound || 0;
   const offerFilter = { rider: riderId, order: orderId, round, state: 'sent', expiresAt: { $gt: new Date() } };
-  const offer = manual ? null : await Offer.findOneAndUpdate(offerFilter, { state: 'accepted' }, { new: true });
+  const offer = manual ? null : await Offer.findOneAndUpdate(offerFilter, { state: 'accepted' }, { returnDocument: 'after' });
   check(manual || offer, 'Offer expired or declined. Refresh to see current orders.', 409);
   let order;
   try {
@@ -95,7 +95,7 @@ async function assign(orderId, riderId, manual = false) {
     }, { $set: {
       deliveryPartner: { partnerId: rider._id, name: rider.name, phone: rider.phone },
       activeRider: rider._id, deliveryStatus: 'Order Accepted', payout: offer?.payout ?? config.payout,
-    }, $push: { timeline: stamp('RIDER_ASSIGNED') } }, { new: true });
+    }, $push: { timeline: stamp('RIDER_ASSIGNED') } }, { returnDocument: 'after' });
   } finally {
     if (!order && offer) await Offer.updateOne({ _id: offer._id }, { state: 'expired' });
   }
@@ -108,7 +108,7 @@ async function release(id, riderId) {
   const order = await Order.findOneAndUpdate({ _id: id, 'deliveryPartner.partnerId': riderId, status: active,
     deliveryStatus: { $in: ['Pending Assignment', 'Order Accepted', 'Going to Restaurant', 'Reached Restaurant'] } },
   { $set: { deliveryStatus: 'Pending Assignment', deliveryPartner: { partnerId: null, name: '', phone: '' }, travelledMeters: 0 },
-    $unset: { activeRider: 1, riderLocation: 1 }, $inc: { dispatchRound: 1 }, $push: { timeline: stamp('RELEASED') } }, { new: true });
+    $unset: { activeRider: 1, riderLocation: 1 }, $inc: { dispatchRound: 1 }, $push: { timeline: stamp('RELEASED') } }, { returnDocument: 'after' });
   check(order, 'Cannot release this delivery after pickup.', 409);
   await Partner.updateOne({ _id: riderId }, { status: 'Available' });
   await Offer.updateOne({ rider: riderId, order: id, round: order.dispatchRound },

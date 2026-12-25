@@ -8,11 +8,27 @@ const { point, latLng } = require('../models/GeoPoint');
 const { recoverAddress } = require('../services/geocoding');
 const { active } = require('../services/delivery');
 
+const DEMO_RESTAURANT_COORDS = {
+  'CN-IND-01': { lat: 11.0085, lng: 76.951 },
+  'CN-KOR-02': { lat: 11.0183, lng: 76.9685 },
+};
+
 async function migrate(write = false) {
-  const stats = { write, reviewed: 0, savedPins: 0, geocoded: 0, needCustomer: 0, needRestaurant: 0, updated: 0, unresolvedAssignments: 0 };
+  const stats = { write, reviewed: 0, demoRestaurants: 0, savedPins: 0, geocoded: 0, needCustomer: 0, needRestaurant: 0, updated: 0, unresolvedAssignments: 0 };
   for await (const shop of Restaurant.find({ geo: null }).cursor()) {
     const geo = point(shop.pickupLocation);
-    if (geo && write) await Restaurant.updateOne({ _id: shop.id, geo: null }, { geo });
+    if (geo) {
+      if (write) await Restaurant.updateOne({ _id: shop.id, geo: null }, { geo });
+    } else if (DEMO_RESTAURANT_COORDS[shop.branchCode] && shop.pickupLocation?.lat == null && shop.pickupLocation?.lng == null) {
+      const coords = DEMO_RESTAURANT_COORDS[shop.branchCode];
+      stats.demoRestaurants++;
+      if (write) {
+        await Restaurant.updateOne(
+          { _id: shop.id, geo: null, 'pickupLocation.lat': null, 'pickupLocation.lng': null },
+          { $set: { pickupLocation: coords, geo: { type: 'Point', coordinates: [coords.lng, coords.lat] } } }
+        );
+      }
+    }
   }
   for await (const order of Order.find({ status: active }).populate('restaurant', 'geo pickupLocation').cursor()) {
     stats.reviewed++;

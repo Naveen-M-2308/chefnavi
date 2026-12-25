@@ -4,6 +4,7 @@ import { api } from '../api';
 import { useRiderLocation } from '../navigation/useRiderLocation';
 import { useDeliveryEvents } from '../useDeliveryEvents';
 import { PinMap } from './LocationPicker';
+import LocationPicker from './LocationPicker';
 import { distanceLabel } from '../navigation/routeProgress';
 import './delivery.css';
 
@@ -67,6 +68,7 @@ function Trips({ list, open, empty }) {
 }
 
 export default function DeliveryDashboard({ onClose, onLogout, practice = false }) {
+  const [showManualPin, setShowManualPin] = useState(false);
   const [tab, setTab] = useState('deliveries');
   const [data, setData] = useState(null);
   const [profile, setProfile] = useState(null);
@@ -349,6 +351,31 @@ export default function DeliveryDashboard({ onClose, onLogout, practice = false 
                 !online ? gpsError ? 'You are offline. Check location access, then tap Go online.' :
                   'Go online to receive nearby orders.' : !point || !data.eligible ?
                   'Waiting for a recent GPS fix.' : 'Listening for orders ready for pickup within ' + data.config.radiusKm + ' km.'}</p>}
+              {(!point || !data.eligible || gpsError) && (
+                <div style={{ marginTop: 10 }}>
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowManualPin((v) => !v)}>
+                    📍 {showManualPin ? 'Hide Location Picker' : 'Pin My Location Manually'}
+                  </button>
+                  {showManualPin && (
+                    <div style={{ marginTop: 8 }}>
+                      <LocationPicker
+                        value={{ lat: point?.lat, lng: point?.lng }}
+                        onChange={async (loc) => {
+                          if (Number.isFinite(loc.lat) && Number.isFinite(loc.lng)) {
+                            const pt = { lat: loc.lat, lng: loc.lng, accuracy: 50, timestamp: Date.now() };
+                            try {
+                              await api.patch('/delivery/me/location', pt);
+                              await api.patch('/delivery/me/status', { status: 'Online' }).catch(() => {});
+                              setShowManualPin(false);
+                              load();
+                            } catch { /* ignore */ }
+                          }
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
             </>}
             {tab === 'active' && <Trips open={open} list={active} empty="Your accepted deliveries will appear here." />}
             {tab === 'history' && <Trips open={open} list={completed} empty="No completed deliveries yet." />}

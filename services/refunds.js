@@ -14,7 +14,7 @@ async function reconcile(refund) {
     paymentStatus: status === 'Refunded' ? { $in: ['Refund Pending', 'Refund Failed'] } : 'Refund Pending' },
   { $set: { refundId: refund.id, paymentStatus: status },
     ...(status === 'Refund Pending' ? {} : { $push: { timeline: stamp(status === 'Refunded' ? 'REFUNDED' : 'REFUND_FAILED') } }) },
-  { new: true });
+  { returnDocument: 'after' });
   if (updated) changed(updated, 'refund');
 }
 

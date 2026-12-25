@@ -146,7 +146,7 @@ router.put('/me/profile', async (req, res) => {
     const restaurant = await Restaurant.findByIdAndUpdate(
       req.user.restaurantId,
       update,
-      { new: true, runValidators: true }
+      { returnDocument: 'after', runValidators: true }
     );
     if (update.geo) {
       await Order.updateMany({ restaurant: restaurant._id, status: { $in: ['Placed','Preparing','Out for Delivery'] },
@@ -187,7 +187,7 @@ router.post('/me/dishes', async (req, res) => {
 
 router.put('/me/dishes/:id', validateObjectId, async (req, res) => {
   try {
-    const dish = await Dish.findOneAndUpdate({ _id: req.params.id, restaurant: req.user.restaurantId }, { $set: menuData(req.body) }, { new: true, runValidators: true });
+    const dish = await Dish.findOneAndUpdate({ _id: req.params.id, restaurant: req.user.restaurantId }, { $set: menuData(req.body) }, { returnDocument: 'after', runValidators: true });
     if (!dish) return res.status(404).json({ message: 'Dish not found.' });
     res.json({ dish });
   } catch (err) {
@@ -224,7 +224,7 @@ router.patch('/me/orders/:id', validateObjectId, handler(async (req, res) => {
 router.post('/me/orders/:id/pickup-otp/refresh', validateObjectId, handler(async (req, res) => {
   const order = await Order.findOneAndUpdate({ _id: req.params.id, restaurant: req.user.restaurantId,
     status: 'Out for Delivery', deliveryStatus: { $in: ['Pending Assignment', 'Order Accepted', 'Going to Restaurant', 'Reached Restaurant'] } },
-    { pickupOtp: String(crypto.randomInt(1000,10000)), pickupAttempts: 0 }, { new: true });
+    { pickupOtp: String(crypto.randomInt(1000,10000)), pickupAttempts: 0 }, { returnDocument: 'after' });
   check(order, 'Refresh the code only before pickup.', 409);
   changed(order, 'pickup-code');
   res.json({ order: kitchenView(order) });

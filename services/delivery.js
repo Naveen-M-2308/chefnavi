@@ -125,7 +125,7 @@ async function changeKitchen(orderId, status, restaurant) {
     patch.refundRequestedAt = new Date();
     entries.push(stamp('REFUND_REQUESTED'));
   }
-  const order = await Order.findOneAndUpdate(filter, { $set: patch, $push: { timeline: { $each: entries } } }, { new: true });
+  const order = await Order.findOneAndUpdate(filter, { $set: patch, $push: { timeline: { $each: entries } } }, { returnDocument: 'after' });
   check(order, 'Order already changed.', 409);
   if (patch.refundRequestedAt) {
     try { return await require('./refunds').syncRefund(order.id); }

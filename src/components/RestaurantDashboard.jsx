@@ -1,7 +1,6 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import { useDeliveryEvents } from '../useDeliveryEvents';
-import EntranceMap, { entrance } from './EntranceMap';
 import LocationPicker from './LocationPicker';
 
 const TABS = [
@@ -17,8 +16,6 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
   const [dishes, setDishes] = useState([]);
   const [orders, setOrders] = useState([]);
   const [profile, setProfile] = useState(null);
-  const [findingPickup, setFindingPickup] = useState(false);
-  const [pickupMap, setPickupMap] = useState(false);
   const [showLocationPicker, setShowLocationPicker] = useState(false);
   const [locDetails, setLocDetails] = useState({});
   const [dishForm, setDishForm] = useState({
@@ -90,28 +87,6 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
     } catch (err) {
       setError(err.message);
     }
-  }
-
-  function locatePickup() {
-    if (!window.isSecureContext || !navigator.geolocation) {
-      setError('Open the site over HTTPS or localhost to use GPS.');
-      return;
-    }
-    setError('');
-    setFindingPickup(true);
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        const pickupLocation = { lat: coords.latitude, lng: coords.longitude };
-        setProfile(prev => ({ ...prev, pickupLocation }));
-        setFindingPickup(false);
-        notify('Check the pin and save the restaurant profile.');
-      },
-      () => {
-        setFindingPickup(false);
-        setError('Allow location access at the pickup entrance and try again.');
-      },
-      { enableHighAccuracy: true, timeout: 15000 }
-    );
   }
 
   async function handleSaveProfile(e) {
@@ -334,7 +309,7 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
                 />
               )}
             </div>
-            <button type="submit" className="btn btn-primary" disabled={findingPickup}>Save Profile</button>
+            <button type="submit" className="btn btn-primary">Save Profile</button>
           </form>
         )}
       </main>
