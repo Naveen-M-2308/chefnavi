@@ -23,13 +23,14 @@ test('Responsive rider site, GPS, routes, reconnection and handoff', { timeout: 
   const browser = await chromium.launch({
     channel: process.env.CHROME_CHANNEL || 'chrome',
     headless: true,
-    args: ['--use-gl=angle', '--use-angle=swiftshader'],
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--disable-dev-shm-usage'],
   });
   t.after(async () => { if (browser.isConnected()) await browser.close(); });
   const context = await browser.newContext({ viewport: { width: 390, height: 844 }, geolocation: {
     latitude: origin.lat, longitude: origin.lng, accuracy: 7,
   } });
   await context.addCookies([{ name: 'cn_session', value: token, url: site, httpOnly: true, sameSite: 'Lax' }]);
+  await context.route(/^https:\/\/(accounts\.google\.com|checkout\.razorpay\.com|fonts\.googleapis\.com|fonts\.gstatic\.com)\//, r => r.abort());
   const page = await context.newPage();
   const errors = [];
   const routeEnds = [];
@@ -63,13 +64,7 @@ test('Responsive rider site, GPS, routes, reconnection and handoff', { timeout: 
         geolocation: { latitude: 11.06, longitude: 76.99, accuracy: 6 } });
       tab.setDefaultTimeout(20000);
       tab.on('pageerror', err => errors.push(err.message));
-      await tab.route('**/*', r => {
-        const u = r.request().url();
-        if (/^https:\/\/(accounts\.google\.com|checkout\.razorpay\.com|fonts\.googleapis\.com|fonts\.gstatic\.com)/.test(u)) {
-          return r.abort();
-        }
-        return r.continue();
-      });
+      await tab.route(/^https:\/\/(accounts\.google\.com|checkout\.razorpay\.com|fonts\.googleapis\.com|fonts\.gstatic\.com)\//, r => r.abort());
       await tab.context().addCookies([{ name: 'cn_session', value: account, url: site, httpOnly: true, sameSite: 'Lax' }]);
       await Promise.all([
         tab.waitForResponse(r => r.url().includes('/api/auth/session') && r.ok()),

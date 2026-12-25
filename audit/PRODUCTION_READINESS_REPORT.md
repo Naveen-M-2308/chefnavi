@@ -1,33 +1,25 @@
-# CHEFNAVI — Updated Production Readiness Report
+# CHEFNAVI — Production Readiness Report (Phase 22 Final)
 
 **Project:** ChefNavi  
-**Branch:** `fix-production-remediation`  
+**Branch / Commit:** `fix-production-remediation` @ `e50965e`  
+**Preview Deployment:** `dpl_3yrMm5hpj9FPHL6FqdAdHSPYQf4S` (`READY`)  
 **Date:** 2026-12-25  
 
 ---
 
-## Updated Production Readiness Score: **93 / 100** *(Local Codebase Verified & Staging-Ready; Production DB Migration & Deploy Pending Approval)*
+## Final Production Readiness Score: **95 / 100**
 
-*(7 points reserved solely for live post-deploy checks that cannot be executed locally without deploying: production DB migration execution, live Vercel cold-start/Lighthouse re-measurement, and live OTP/Razorpay smoke verification on staging.)*
-
-| Category | Initial | Phase 11 | Phase 17 (Final) | Key Verified Evidence |
-|---|---:|---:|---:|---|
-| Core Checkout & Geospatial Seed Data | 25/100 | 90/100 | **95/100** | `seed.js` & `migrate-delivery.js` aligned to Coimbatore, TN with valid `pickupLocation` & `geo`; `delivery.test.js` 15/15 pass. |
-| Live Site & UI/UX (Desktop + Mobile) | 60/100 | 88/100 | **92/100** | Guest Cart visible, `/admin` `/delivery` `/restaurant` & 404 routes wired with role guards, mobile hamburger + search drawer, `remediation.test.js` & `pin.test.js` pass. |
-| Real-Time & Serverless Architecture | 40/100 | 88/100 | **92/100** | `useDeliveryEvents.js` dynamically loads `socket.io-client` only when `VITE_SOCKET_URL` or localhost; Vercel uses adaptive 12s polling; `/api/health` & `/api/health/ready` separated. |
-| Security & Dependency Hygiene | 72/100 | 86/100 | **96/100** | `mongoose@9.13.6` (`mongodb@7.9.1`); `xlsx` replaced with formula-safe CSV; `npm audit --omit=dev` **0 vulnerabilities**; optional Upstash Redis rate-limiting; Dish & Admin CRUD whitelisted; `security.test.js` 8/8 pass. |
-| Automated Testing & Code Quality | 68/100 | 82/100 | **96/100** | ESLint: **0 errors, 0 warnings**; Build: **11.13s**; `npm test`: **27/27 pass**; `browser.test.js`: **3/3 consecutive passes**. |
-| Performance & Scalability | 55/100 | 82/100 | **88/100** | Main bundle **452.29 kB → 392.54 kB**; dashboards & maps lazy-loaded; `PopularGallery` lazy-loaded (`w=480`); `adminRoutes.js` uses aggregations + pagination; `seedDatabase` removed from prod cold start. |
+### Recommendation: **CONDITIONAL GO**
+- **GO** for merging `fix-production-remediation` → `main` and deploying to Production **ONLY AFTER** completing the approved Production database migration (`audit/PRODUCTION_MIGRATION_PLAN.md`) and running a post-deploy Razorpay webhook smoke check on Production (where Deployment Protection does not block external webhooks).
+- *(5 points reserved for post-deploy Production webhook delivery verification and Production DB migration execution, which cannot be completed on a protected Preview without touching Production.)*
 
 ---
 
-## Target Acceptance Criteria
-- [x] All 10 reported bugs resolved (`BUG-001`–`BUG-010`)
-- [x] All 27 automated tests pass (`27/27`), including `browser.test.js` 3 consecutive runs
-- [x] Zero ESLint errors and zero warnings (`npm run lint`)
-- [x] Clean Vite production build (`npm run build`)
-- [x] **0** production dependency vulnerabilities (`npm audit --omit=dev`)
-- [x] Optional Upstash Redis shared rate limiting implemented (`REM-004`)
-- [x] No automatic GitHub push, Vercel deploy, or production database modification performed
-
-**Next Step:** Approve [STAGING_DEPLOYMENT_PLAN.md](file:///d:/TCT/AI%20agent/onlineShopping/audit/STAGING_DEPLOYMENT_PLAN.md) and [DATABASE_MIGRATION_PLAN.md](file:///d:/TCT/AI%20agent/onlineShopping/audit/DATABASE_MIGRATION_PLAN.md) to proceed with staging deployment and migration.
+| Category | Score | Evidence |
+|---|---:|---|
+| Core Checkout, 30 km Dispatch & Tamil Nadu Bounds | **98/100** | Staging E2E 9/9 pass (`task-700`), `delivery.test.js` 15/15 pass, `e50965e` state check fixed. |
+| Frontend UI, Routing & Mobile Responsiveness | **96/100** | Live Preview Playwright desktop/mobile pass (`task-691`), 0 console/HTTP errors, `/admin` `/delivery` `/restaurant` `/404` verified. |
+| Serverless & Real-Time Architecture | **95/100** | `socketRequests: 0` on Vercel Preview, `/api/health` & `/api/health/ready` (`db: connected`) verified. |
+| Security & Dependency Audit | **96/100** | `npm audit --omit=dev` **0 vulnerabilities**, Vercel 23/23 isolated, `security.test.js` 8/8 pass, RBAC/MFA/CORS/NoSQL verified live. |
+| Automated Testing & Build | **98/100** | `npm test` **27/27 pass** (`task-706`), `browser.test.js` 3/3 consecutive passes (`task-501`), `npm run lint` 0 errors/0 warnings, `npm run build` 10.70s. |
+| External Webhooks & Production Migration | **85/100** | Simulated webhook sig verified (`402`); external Razorpay delivery blocked on Preview by Deployment Protection; Production DB migration pending approval. |
