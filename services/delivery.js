@@ -86,6 +86,8 @@ function addressSnapshot(input, source = 'confirmed') {
     location[key] = value.trim();
   }
   check(/^\d{6}$/.test(location.postalCode), 'Enter a valid six-digit postal code.');
+  check(!location.state || /tamil\s*nadu|தமிழ்நாடு|^tn$/i.test(location.state),
+    'Delivery is currently available only within Tamil Nadu.');
   location.source = source;
   location.selectionMethod = ['map_click', 'map_drag', 'gps', 'search', 'places_autocomplete', 'saved'].includes(input.selectionMethod)
     ? input.selectionMethod : 'map_pin';
