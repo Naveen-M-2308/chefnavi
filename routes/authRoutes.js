@@ -242,6 +242,7 @@ router.post('/change-password', authLimiter, requireAuth, handler(async (req, re
     return res.status(401).json({ message: 'Current password is incorrect.' });
   }
   user.passwordHash = await hashPassword(newPassword);
+  user.mustRotatePassword = false;
   await user.save();
   await Session.deleteMany({ user: user._id });
   require('../services/realtime').disconnect('user:' + user.id);
@@ -295,6 +296,7 @@ router.post('/reset-password', authLimiter, handler(async (req, res) => {
     return res.status(400).json({ message: 'Invalid or expired reset token.' });
   }
   user.passwordHash = await hashPassword(newPassword);
+  user.mustRotatePassword = false;
   user.resetTokenHash = '';
   user.resetTokenExpiresAt = null;
   await user.save();

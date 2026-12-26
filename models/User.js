@@ -29,6 +29,7 @@ const userSchema = new mongoose.Schema(
     normalizedPhone: { type: String, default: undefined },
     address: { type: String, default: '' },
     piiEncrypted: { type: Boolean, default: false },
+    mustRotatePassword: { type: Boolean, default: false },
     resetTokenHash: { type: String, default: '', select: false },
     resetTokenExpiresAt: { type: Date, default: null, select: false },
     isActive: { type: Boolean, default: true },
@@ -155,6 +156,7 @@ userSchema.methods.toSafeJSON = function () {
     deliveryPartnerId: this.deliveryPartnerId,
     phone: isEncrypted(this.phone) ? decryptField(this.phone) : this.phone,
     address: isEncrypted(this.address) ? decryptField(this.address) : this.address,
+    mustRotatePassword: Boolean(this.mustRotatePassword),
     isActive: this.isActive,
     createdAt: this.createdAt,
   };
