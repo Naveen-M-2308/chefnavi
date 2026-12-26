@@ -1,6 +1,8 @@
+const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
 const Session = require('../models/Session');
 const User = require('../models/User');
+const { hmacDigest } = require('../services/crypto');
 
 if (process.env.NODE_ENV === 'production' && ((process.env.JWT_SECRET || '').length < 32 || (process.env.DELIVERY_OTP_SECRET || '').length < 32 ||
     process.env.JWT_SECRET === process.env.DELIVERY_OTP_SECRET)) {
@@ -11,7 +13,7 @@ const JWT_SECRET = process.env.JWT_SECRET || require('crypto').randomBytes(48).t
 async function authenticate(token) {
   const payload = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
   if (payload.sid) {
-    if (!await Session.exists({ _id: payload.sid, user: payload.id, expiresAt: { $gt: new Date() } })) return null;
+    if (!await Session.exists({ _id: payload.sid, user: payload.id, revokedAt: null, expiresAt: { $gt: new Date() } })) return null;
   } else if (process.env.NODE_ENV !== 'test') return null;
   const user = await User.findById(payload.id);
   if (!user || payload.role !== user.role || user.isActive === false) return null;
@@ -40,12 +42,25 @@ async function sendSession(req, res, user, status = 200) {
   }
   if (!user.isActive || (!user.partnerApproved && !allowRejectedRestaurant)) return res.status(403).json({ message: 'Account unavailable.' });
   const maxAge = user.role === 'admin' ? 8 * 3600000 : 7 * 86400000;
-  const session = await Session.create({ user: user.id, expiresAt: Date.now() + maxAge,
-    device: (req.get('user-agent') || 'API client').slice(0, 180) });
+  const refreshToken = crypto.randomBytes(32).toString('hex');
+  const session = await Session.create({
+    user: user.id,
+    expiresAt: Date.now() + maxAge,
+    refreshTokenHash: hmacDigest(refreshToken, 'refresh'),
+    refreshExpiresAt: new Date(Date.now() + maxAge),
+    device: (req.get('user-agent') || 'API client').slice(0, 180),
+  });
   const token = signToken(user, session.id, maxAge / 1000);
   const browser = req.get('X-ChefNavi') || req.get('Origin');
-  if (browser) res.cookie('cn_session', token, { ...cookieOptions(req), maxAge });
-  return res.status(status).json({ user: user.toSafeJSON(), token: browser ? undefined : token });
+  if (browser) {
+    res.cookie('cn_session', token, { ...cookieOptions(req), maxAge });
+    res.cookie('cn_refresh', refreshToken, { ...cookieOptions(req), maxAge });
+  }
+  return res.status(status).json({
+    user: user.toSafeJSON(),
+    token: browser ? undefined : token,
+    refreshToken: browser ? undefined : refreshToken,
+  });
 }
 
 function signToken(user, sid, expiresIn = '7d') {

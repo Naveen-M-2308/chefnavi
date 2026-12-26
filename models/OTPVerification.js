@@ -4,7 +4,7 @@ const otpVerificationSchema = new mongoose.Schema(
   {
     phone: { type: String, default: '', trim: true },
     email: { type: String, default: '', lowercase: true, trim: true },
-    otp: { type: String, required: true },
+    otp: { type: String, required: true, select: false },
     role: {
       type: String,
       enum: ['customer', 'restaurant', 'delivery', 'admin'],

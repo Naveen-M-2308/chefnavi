@@ -150,10 +150,15 @@ router.post('/route', optionalAuth, handler(async (req, res) => {
   const profile = costing === 'pedestrian' ? 'foot' : 'driving';
   const coords = stops.map(s => `${s.lon},${s.lat}`).join(';');
   const osrmUrl = `${osrmBase}/route/v1/${profile}/${coords}?steps=true&overview=full&geometries=geojson&alternatives=${alternates === 2 ? 'true' : 'false'}`;
-  const response = await fetch(osrmUrl, {
-    headers: { 'User-Agent': 'ChefNavi/1.0 (https://chefnavi.vercel.app)' },
-    signal: AbortSignal.timeout(15000),
-  }).catch(() => null);
+  let response = null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    response = await fetch(osrmUrl, {
+      headers: { 'User-Agent': 'ChefNavi/1.0 (https://chefnavi.vercel.app)' },
+      signal: AbortSignal.timeout(15000),
+    }).catch(() => null);
+    if (response?.ok || response?.status === 429) break;
+    if (attempt === 0) await new Promise(r => setTimeout(r, 800));
+  }
   check(response?.ok, 'Routing failed. Retry later.', response?.status === 429 ? 429 : 503);
   const data = await response.json();
   check(data?.code === 'Ok' && Array.isArray(data.routes) && data.routes.length, 'No road route found between these points.', 503);

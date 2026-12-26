@@ -1,11 +1,19 @@
+const crypto = require('crypto');
 const express = require('express');
-const bcrypt = require('bcryptjs');
+const rateLimit = require('express-rate-limit');
 const { OAuth2Client } = require('google-auth-library');
 const User = require('../models/User');
-const { sendSession, requireAuth, cookieOptions, getToken, authenticate } = require('../middleware/auth');
+const { sendSession, requireAuth, cookieOptions, getToken, readCookie, signToken, authenticate } = require('../middleware/auth');
+const { hashPassword, hmacDigest, normalizeEmail } = require('../services/crypto');
 
 const router = express.Router();
 const googleClient = new OAuth2Client(process.env.GOOGLE_CLIENT_ID);
+
+const authLimiter = rateLimit({
+  windowMs: 60000,
+  max: 30,
+  message: { message: 'Too many authentication attempts. Please wait a minute.' },
+});
 
 const Session = require('../models/Session');
 const { handler } = require('../services/delivery');
@@ -18,7 +26,7 @@ router.get('/session', handler(async (req, res) => {
   res.json({ user: user?.toSafeJSON() || null });
 }));
 router.get('/sessions', requireAuth, handler(async (req, res) => {
-  const sessions = await Session.find({ user: req.user.id, expiresAt: { $gt: new Date() } }).select('device createdAt expiresAt').sort('-createdAt');
+  const sessions = await Session.find({ user: req.user.id, revokedAt: null, expiresAt: { $gt: new Date() } }).select('device createdAt expiresAt').sort('-createdAt');
   res.json({ sessions: sessions.map(s => ({ device: s.device, createdAt: s.createdAt, expiresAt: s.expiresAt, current: s.id === req.sessionId })) });
 }));
 router.post(['/logout','/logout-all'], requireAuth, handler(async (req, res) => {
@@ -26,10 +34,49 @@ router.post(['/logout','/logout-all'], requireAuth, handler(async (req, res) => 
   await Session.deleteMany({ user: req.user.id, ...(!all && { _id: req.sessionId || null }) });
   require('../services/realtime').disconnect(all ? 'user:' + req.user.id : 'session:' + req.sessionId);
   res.clearCookie('cn_session', cookieOptions(req));
+  res.clearCookie('cn_refresh', cookieOptions(req));
   res.json({ success: true });
 }));
 
-router.post('/register', async (req, res) => {
+router.post('/refresh', authLimiter, handler(async (req, res) => {
+  const rawRefresh = req.body?.refreshToken || readCookie(req.headers, 'cn_refresh');
+  if (typeof rawRefresh !== 'string' || rawRefresh.length < 32) {
+    return res.status(401).json({ message: 'Refresh token required.' });
+  }
+  const hash = hmacDigest(rawRefresh, 'refresh');
+  const session = await Session.findOne({
+    refreshTokenHash: hash,
+    revokedAt: null,
+    expiresAt: { $gt: new Date() },
+  }).select('+refreshTokenHash');
+  if (!session) {
+    return res.status(401).json({ message: 'Invalid or expired refresh token.' });
+  }
+  const user = await User.findById(session.user);
+  if (!user || user.isActive === false) {
+    await Session.deleteOne({ _id: session._id });
+    return res.status(401).json({ message: 'Account unavailable.' });
+  }
+  const maxAge = user.role === 'admin' ? 8 * 3600000 : 7 * 86400000;
+  const nextRefresh = crypto.randomBytes(32).toString('hex');
+  session.refreshTokenHash = hmacDigest(nextRefresh, 'refresh');
+  session.refreshExpiresAt = new Date(Date.now() + maxAge);
+  session.expiresAt = new Date(Date.now() + maxAge);
+  await session.save();
+  const nextToken = signToken(user, session.id, maxAge / 1000);
+  const browser = req.get('X-ChefNavi') || req.get('Origin');
+  if (browser) {
+    res.cookie('cn_session', nextToken, { ...cookieOptions(req), maxAge });
+    res.cookie('cn_refresh', nextRefresh, { ...cookieOptions(req), maxAge });
+  }
+  return res.json({
+    user: user.toSafeJSON(),
+    token: browser ? undefined : nextToken,
+    refreshToken: browser ? undefined : nextRefresh,
+  });
+}));
+
+router.post('/register', authLimiter, async (req, res) => {
   try {
     const { name, email, password, phone, address } = req.body;
     if (typeof name !== 'string' || typeof email !== 'string' || typeof password !== 'string' || !name.trim() || !email.trim()) {
@@ -39,16 +86,15 @@ router.post('/register', async (req, res) => {
       return res.status(400).json({ message: 'Password must be at least 8 characters and at most 72 bytes.' });
     }
 
-    const existing = await User.findOne({ email: email.toLowerCase().trim() });
+    const existing = await User.findOne({ email: normalizeEmail(email) });
     if (existing) {
       return res.status(409).json({ message: 'An account with this email already exists.' });
     }
 
-    const salt = await bcrypt.genSalt(12);
-    const passwordHash = await bcrypt.hash(password, salt);
+    const passwordHash = await hashPassword(password);
     const user = await User.create({
       name: name.trim(),
-      email: email.toLowerCase().trim(),
+      email: normalizeEmail(email),
       passwordHash,
       phone: phone || '',
       address: address || '',
@@ -60,14 +106,14 @@ router.post('/register', async (req, res) => {
   }
 });
 
-router.post('/login', async (req, res) => {
+router.post('/login', authLimiter, async (req, res) => {
   try {
     const { email, password } = req.body;
     if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) {
       return res.status(400).json({ message: 'Email and password are required.' });
     }
 
-    const user = await User.findOne({ email: email.toLowerCase().trim() });
+    const user = await User.findOne({ email: normalizeEmail(email) }).select('+passwordHash');
     if (!user || !(await user.comparePassword(password))) {
       return res.status(401).json({ message: 'Invalid email or password.' });
     }
@@ -184,5 +230,77 @@ router.post('/truecaller', async (req, res) => {
     res.status(500).json({ message: 'Truecaller authentication failed.', error: err.message });
   }
 });
+
+router.post('/change-password', authLimiter, requireAuth, handler(async (req, res) => {
+  const { currentPassword, newPassword } = req.body || {};
+  if (typeof newPassword !== 'string' || newPassword.length < 8 || Buffer.byteLength(newPassword, 'utf8') > 72) {
+    return res.status(400).json({ message: 'New password must be 8 to 72 bytes.' });
+  }
+  const user = await User.findById(req.user.id).select('+passwordHash');
+  if (!user) return res.status(404).json({ message: 'Account not found.' });
+  if (user.passwordHash && !(await user.comparePassword(String(currentPassword || '')))) {
+    return res.status(401).json({ message: 'Current password is incorrect.' });
+  }
+  user.passwordHash = await hashPassword(newPassword);
+  await user.save();
+  await Session.deleteMany({ user: user._id });
+  require('../services/realtime').disconnect('user:' + user.id);
+  res.clearCookie('cn_session', cookieOptions(req));
+  res.clearCookie('cn_refresh', cookieOptions(req));
+  return res.json({ success: true, message: 'Password updated. Please sign in again.' });
+}));
+
+router.post('/forgot-password', authLimiter, handler(async (req, res) => {
+  const email = normalizeEmail(req.body?.email);
+  if (!email) return res.status(400).json({ message: 'Valid email is required.' });
+  const user = await User.findByEmail(email);
+  if (user && user.isActive !== false) {
+    const rawToken = crypto.randomBytes(32).toString('hex');
+    user.resetTokenHash = hmacDigest(rawToken, 'password-reset');
+    user.resetTokenExpiresAt = new Date(Date.now() + 15 * 60 * 1000);
+    await user.save();
+    if (process.env.SMTP_USER && process.env.SMTP_PASS) {
+      const nodemailer = require('nodemailer');
+      const transporter = nodemailer.createTransport({
+        host: process.env.SMTP_HOST || 'smtp.gmail.com',
+        port: Number(process.env.SMTP_PORT) || 587,
+        secure: Number(process.env.SMTP_PORT) === 465,
+        auth: { user: process.env.SMTP_USER, pass: process.env.SMTP_PASS },
+      });
+      await transporter.sendMail({
+        from: `"CHEFNAVI" <${process.env.SMTP_USER}>`,
+        to: user.email,
+        subject: 'CHEFNAVI Password Reset',
+        text: `Use this reset token within 15 minutes: ${rawToken}`,
+      }).catch(() => {});
+    }
+  }
+  return res.json({ message: 'If an account exists for that email, reset instructions have been sent.' });
+}));
+
+router.post('/reset-password', authLimiter, handler(async (req, res) => {
+  const { token, newPassword } = req.body || {};
+  if (typeof token !== 'string' || token.length < 32) {
+    return res.status(400).json({ message: 'Invalid or expired reset token.' });
+  }
+  if (typeof newPassword !== 'string' || newPassword.length < 8 || Buffer.byteLength(newPassword, 'utf8') > 72) {
+    return res.status(400).json({ message: 'New password must be 8 to 72 bytes.' });
+  }
+  const tokenHash = hmacDigest(token, 'password-reset');
+  const user = await User.findOne({
+    resetTokenHash: tokenHash,
+    resetTokenExpiresAt: { $gt: new Date() },
+  }).select('+passwordHash +resetTokenHash +resetTokenExpiresAt');
+  if (!user) {
+    return res.status(400).json({ message: 'Invalid or expired reset token.' });
+  }
+  user.passwordHash = await hashPassword(newPassword);
+  user.resetTokenHash = '';
+  user.resetTokenExpiresAt = null;
+  await user.save();
+  await Session.deleteMany({ user: user._id });
+  require('../services/realtime').disconnect('user:' + user.id);
+  return res.json({ success: true, message: 'Password reset successful. Please sign in.' });
+}));
 
 module.exports = router;

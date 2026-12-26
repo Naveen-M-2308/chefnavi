@@ -406,10 +406,27 @@ router.get('/customers', async (req, res) => {
 
     const orderStats = new Map(agg.map((row) => [String(row._id), { count: row.count, spent: row.spent }]));
 
+    const { maskEmail, maskPhone } = require('../services/crypto');
+    const revealPii = req.query.reveal === '1';
+    if (revealPii) {
+      require('../models/AuditEvent').record({
+        actor: req.user._id,
+        role: req.user.role,
+        method: 'GET',
+        route: '/api/admin/customers?reveal=1',
+        resource: 'customers_pii',
+        status: 200,
+      });
+    }
+
     const customers = users.map((u) => {
       const stat = orderStats.get(String(u._id)) || { count: 0, spent: 0 };
+      const safe = u.toSafeJSON();
       return {
-        ...u.toSafeJSON(),
+        ...safe,
+        email: revealPii ? safe.email : maskEmail(safe.email),
+        phone: revealPii ? safe.phone : maskPhone(safe.phone),
+        piiMasked: !revealPii,
         ordersCount: stat.count,
         totalSpent: stat.spent,
       };

@@ -1,5 +1,5 @@
 const express = require('express');
-const bcrypt = require('bcryptjs');
+const { hashPassword } = require('../services/crypto');
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const Partner = require('../models/DeliveryPartner');
@@ -33,7 +33,7 @@ router.post('/register', authLimiter, handler(async (req, res) => {
   check(verification, 'Verify your email before registering.', 403);
   const partner = new Partner({ name, phone, vehicleNumber, vehicleType, drivingLicence, profileImage,
     zone: clean(req.body.zone), status: 'Offline' });
-  const user = new User({ name, phone, email, role: 'delivery', passwordHash: await bcrypt.hash(password, 12),
+  const user = new User({ name, phone, email, role: 'delivery', passwordHash: await hashPassword(password),
     deliveryPartnerId: partner._id, partnerApproved: false });
   partner.user = user._id;
   await partner.validate();
@@ -44,7 +44,7 @@ router.post('/register', authLimiter, handler(async (req, res) => {
 }));
 
 router.post('/login', authLimiter, handler(async (req, res) => {
-  const user = await User.findOne({ email: clean(req.body.email).toLowerCase(), role: 'delivery' });
+  const user = await User.findOne({ email: clean(req.body.email).toLowerCase(), role: 'delivery' }).select('+passwordHash');
   check(user && await user.comparePassword(cleanPassword(req.body.password)), 'Invalid email or password.', 401);
   check(user.isActive && user.partnerApproved && user.deliveryPartnerId, 'Rider approval is required. Contact support if rejected.', 403);
   return sendSession(req, res, user);

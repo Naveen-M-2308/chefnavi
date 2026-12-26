@@ -1,5 +1,4 @@
 const express = require('express');
-const bcrypt = require('bcryptjs');
 const crypto = require('crypto');
 const Restaurant = require('../models/Restaurant');
 const Dish = require('../models/Dish');
@@ -75,8 +74,11 @@ router.post('/register', authLimiter, async (req, res) => {
       verified: true, expiresAt: { $gt: new Date() },
     }, { expiresAt: new Date() });
     if (!verification) return res.status(403).json({ message: 'Verify your restaurant email first.' });
-    const salt = await bcrypt.genSalt(12);
-    const passwordHash = await bcrypt.hash(password, salt);
+    const { hashPassword } = require('../services/crypto');
+    if (Buffer.byteLength(String(password || ''), 'utf8') > 72) {
+      return res.status(400).json({ message: 'Password must be at most 72 bytes.' });
+    }
+    const passwordHash = await hashPassword(password);
     const user = await User.create({
       name: ownerName.trim(),
       email: email.toLowerCase().trim(),
