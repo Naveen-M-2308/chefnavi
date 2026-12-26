@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MdMyLocation, MdClose, MdLocationOn, MdSearch } from 'react-icons/md';
 import { api } from '../api';
-import { openMaps, tileUrl } from '../navigation/openRouting';
+import { accuracyCircleGeoJson, buildUrbanRasterStyle, isWithinTamilNadu, openMaps, tileUrl, vectorStyleUrl } from '../navigation/openRouting';
 import { isPoint, meters } from '../navigation/routeProgress';
 import { loadGoogleMaps, authEvent, authFailed } from '../utils/googleMapsLoader';
 import './location.css';
@@ -12,6 +12,180 @@ const startView = { lat: 11.0168, lng: 76.9558 };
 export function entrance(value) {
   const pt = value?.coordinates ? { lat: value.coordinates[1], lng: value.coordinates[0] } : value;
   return isPoint(pt) ? { lat: pt.lat, lng: pt.lng } : null;
+}
+
+const POI_COLORS = {
+  hospital: '#dc2626',
+  pharmacy: '#e11d48',
+  hotel: '#7c3aed',
+  restaurant: '#ea580c',
+  shop: '#0284c7',
+  bank: '#0f766e',
+  fuel: '#d97706',
+  education: '#4f46e5',
+  transit: '#2563eb',
+  worship: '#9333ea',
+  civic: '#475569',
+  park: '#16a34a',
+  landmark: '#334155',
+};
+
+function hasWebGL() {
+  try {
+    const c = document.createElement('canvas');
+    return !!(window.WebGL2RenderingContext && c.getContext('webgl2')) ||
+      !!(window.WebGLRenderingContext && c.getContext('webgl'));
+  } catch { return false; }
+}
+
+async function maplibreMap(element, initial, select, label, centerPin, onPoiSelect) {
+  if (!hasWebGL()) return leafletMap(element, initial, select, label, centerPin);
+  const [maplibregl] = await Promise.all([
+    import('maplibre-gl'),
+    import('maplibre-gl/dist/maplibre-gl.css'),
+  ]);
+  if (!element.isConnected) return;
+
+  let usingRaster = false;
+  const map = new maplibregl.Map({
+    container: element,
+    style: vectorStyleUrl,
+    center: [initial?.lng ?? startView.lng, initial?.lat ?? startView.lat],
+    zoom: initial ? 17 : 12,
+    maxZoom: 19,
+    attributionControl: true,
+  });
+
+  map.on('error', (ev) => {
+    if (!usingRaster && (!ev?.sourceId || ev?.error?.status >= 400)) {
+      usingRaster = true;
+      try { map.setStyle(buildUrbanRasterStyle()); } catch {}
+    }
+  });
+
+  if (select) {
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
+    map.addControl(new maplibregl.FullscreenControl(), 'top-right');
+  }
+
+  let marker = null;
+  const poiMarkers = new Map();
+  let poiTimer = null;
+
+  const ensureAccuracyLayer = () => {
+    if (!map.getSource('gps-accuracy')) {
+      map.addSource('gps-accuracy', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+      map.addLayer({
+        id: 'gps-accuracy-fill',
+        type: 'fill',
+        source: 'gps-accuracy',
+        paint: { 'fill-color': '#1688ec', 'fill-opacity': 0.14 },
+      });
+      map.addLayer({
+        id: 'gps-accuracy-line',
+        type: 'line',
+        source: 'gps-accuracy',
+        paint: { 'line-color': '#1688ec', 'line-width': 1.5, 'line-opacity': 0.7 },
+      });
+    }
+  };
+
+  map.on('load', ensureAccuracyLayer);
+
+  const loadPois = async () => {
+    if (!select || map.getZoom() < 14) return;
+    const b = map.getBounds();
+    try {
+      const res = await api.nearbyPois({
+        south: b.getSouth(), west: b.getWest(), north: b.getNorth(), east: b.getEast(),
+      });
+      for (const poi of res?.pois || []) {
+        if (poiMarkers.has(poi.id)) continue;
+        if (poiMarkers.size > 80) break;
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = 'cn-poi-dot';
+        el.title = `${poi.name} (${poi.category})`;
+        el.style.cssText = `width:12px;height:12px;border-radius:999px;border:2px solid #fff;background:${POI_COLORS[poi.category] || '#334155'};box-shadow:0 1px 4px rgba(0,0,0,.35);cursor:pointer;padding:0;`;
+        el.addEventListener('click', (ev) => {
+          ev.stopPropagation();
+          onPoiSelect?.({
+            placeId: poi.id,
+            name: poi.name,
+            category: poi.category,
+            address: '',
+            location: { lat: poi.lat, lng: poi.lng },
+          });
+        });
+        const m = new maplibregl.Marker({ element: el }).setLngLat([poi.lng, poi.lat]).addTo(map);
+        poiMarkers.set(poi.id, m);
+      }
+    } catch { /* graceful degradation */ }
+  };
+
+  if (select) {
+    map.on('click', (e) => select({ lat: e.lngLat.lat, lng: e.lngLat.lng }, 'map_click'));
+    if (centerPin) {
+      map.on('dragend', () => {
+        const c = map.getCenter();
+        select({ lat: c.lat, lng: c.lng }, 'map_drag');
+      });
+    }
+    map.on('moveend', () => {
+      clearTimeout(poiTimer);
+      poiTimer = setTimeout(loadPois, 450);
+    });
+  }
+
+  const resize = new ResizeObserver(() => map.resize());
+  resize.observe(element);
+
+  return {
+    satellite(enabled) {
+      usingRaster = enabled;
+      map.setStyle(enabled ? buildUrbanRasterStyle() : vectorStyleUrl);
+      map.once('styledata', ensureAccuracyLayer);
+    },
+    move(pt, accuracy) {
+      if (!pt) return;
+      if (!centerPin) {
+        if (!marker) {
+          const el = document.createElement('div');
+          el.className = 'pickup-dot';
+          el.innerHTML = '<svg viewBox="0 0 32 44" aria-hidden="true"><path fill="#d93025" d="M16 44C13 33 1 27 1 16a15 15 0 1 1 30 0c0 11-12 17-15 28Z"/><circle fill="#fff" cx="16" cy="16" r="6"/></svg>';
+          marker = new maplibregl.Marker({ element: el, draggable: !!select, anchor: 'bottom' })
+            .setLngLat([pt.lng, pt.lat]).addTo(map);
+          if (select) {
+            marker.on('dragend', () => {
+              const p = marker.getLngLat();
+              select({ lat: p.lat, lng: p.lng }, 'map_drag');
+            });
+          }
+        } else {
+          marker.setLngLat([pt.lng, pt.lat]);
+        }
+      }
+      try {
+        ensureAccuracyLayer();
+        const src = map.getSource('gps-accuracy');
+        if (src) {
+          src.setData(accuracy > 0 ? accuracyCircleGeoJson(pt.lat, pt.lng, accuracy) : { type: 'FeatureCollection', features: [] });
+        }
+      } catch { /* style not ready yet */ }
+      const cur = map.getCenter();
+      if (meters({ lat: cur.lat, lng: cur.lng }, pt) > 1.5 || map.getZoom() < 17) {
+        map.jumpTo({ center: [pt.lng, pt.lat], zoom: Math.max(map.getZoom(), 17) });
+      }
+    },
+    dispose() {
+      clearTimeout(poiTimer);
+      resize.disconnect();
+      poiMarkers.forEach(m => m.remove());
+      poiMarkers.clear();
+      marker?.remove();
+      map.remove();
+    },
+  };
 }
 
 async function leafletMap(element, initial, select, label, centerPin) {
@@ -145,7 +319,7 @@ export function PinMap({ fix, accuracy, label = 'Your live location', onSelect, 
       else { setFallback(true); onFallback?.(); }
     };
     if (!useLeaflet) window.addEventListener(authEvent, fail);
-    const init = useLeaflet ? leafletMap : googleMap;
+    const init = useLeaflet ? maplibreMap : googleMap;
     // Delay initialization past the development StrictMode effect cleanup.
     Promise.resolve().then(() => active && init(element.current, pt,
       interactive ? (...args) => latest.current(...args) : undefined, label, centerPin,
@@ -245,8 +419,7 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
   const version = useRef(0);
   const debounceTimer = useRef(null);
   const sessionTokenRef = useRef(null);
-  const [useOpen, setOpen] = useState(() => authFailed || !import.meta.env.VITE_GOOGLE_MAPS_API_KEY ||
-    import.meta.env.VITE_MAP_PROVIDER === 'open');
+  const [useOpen, setOpen] = useState(() => openMaps || authFailed);
   const [satellite, setSatellite] = useState(false);
   const [resolving, setResolving] = useState(false);
   const [accuracy, setAccuracy] = useState(value.accuracy);
@@ -272,7 +445,7 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
     };
   }, []);
 
-  const outside = !pickup && pin && (pin.lat < 8 || pin.lat > 13.6 || pin.lng < 76.1 || pin.lng > 80.4 ||
+  const outside = !pickup && pin && (!isWithinTamilNadu(pin.lat, pin.lng) ||
     (place?.state && !/tamil\s*nadu|தமிழ்நாடு/i.test(place.state)));
 
   async function places(input) {

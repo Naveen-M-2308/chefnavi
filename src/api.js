@@ -65,6 +65,7 @@ export const api = {
     { deliveryLocation }, undefined, guestHeaders(order.orderNumber)),
   newDeliveryCode: order => request('POST', '/orders/' + order._id + '/otp', {}, undefined, guestHeaders(order.orderNumber)),
   lookup: params => request('POST', '/maps/search', params),
+  nearbyPois: bbox => request('POST', '/maps/pois', bbox),
   calculateRoute: (params, orderNumber) => request('POST', '/maps/route', { ...params, orderNumber },
     undefined, orderNumber ? guestHeaders(orderNumber) : {}),
   cancelMyOrder: (id) => request('PATCH', `/customer/orders/${id}/cancel`),
