@@ -59,16 +59,47 @@ async function leafletMap(element, initial, select, label, centerPin) {
   };
 }
 
-async function googleMap(element, initial, select, label, centerPin) {
+async function googleMap(element, initial, select, label, centerPin, onPoiSelect) {
   const maps = await loadGoogleMaps();
   const [{ Map }, { AdvancedMarkerElement }] = await Promise.all([maps.importLibrary('maps'), maps.importLibrary('marker')]);
   if (!element.isConnected) return;
   if (authFailed) throw new Error('Map unavailable');
-  const map = new Map(element, { center: initial || startView, zoom: initial ? 18 : 12,
-    mapId: import.meta.env.VITE_GOOGLE_MAP_ID || 'DEMO_MAP_ID', streetViewControl: false,
-    mapTypeControl: !!select, fullscreenControl: false, clickableIcons: false });
+  const map = new Map(element, {
+    center: initial || startView,
+    zoom: initial ? 18 : 12,
+    mapId: import.meta.env.VITE_GOOGLE_MAP_ID || 'DEMO_MAP_ID',
+    mapTypeId: 'roadmap',
+    streetViewControl: false,
+    mapTypeControl: true,
+    zoomControl: true,
+    fullscreenControl: true,
+    clickableIcons: true,
+    gestureHandling: 'greedy',
+  });
   const marker = centerPin ? null : new AdvancedMarkerElement({ map, title: label, gmpDraggable: !!select });
-  const click = select && map.addListener('click', e => select(e.latLng.toJSON(), 'map_click'));
+  const click = select && map.addListener('click', async (e) => {
+    if (e.placeId && onPoiSelect) {
+      e.stop?.();
+      try {
+        const { Place } = await maps.importLibrary('places');
+        const place = new Place({ id: e.placeId });
+        await place.fetchFields({ fields: ['displayName', 'primaryTypeDisplayName', 'formattedAddress', 'location'] });
+        const loc = place.location?.toJSON?.() || e.latLng?.toJSON?.();
+        onPoiSelect({
+          placeId: e.placeId,
+          name: place.displayName || 'Selected Place',
+          category: place.primaryTypeDisplayName || 'Point of Interest',
+          address: place.formattedAddress || '',
+          location: loc || null,
+        });
+      } catch {
+        const loc = e.latLng?.toJSON?.();
+        if (loc) onPoiSelect({ placeId: e.placeId, name: 'Point of Interest', category: 'Landmark', address: '', location: loc });
+      }
+      return;
+    }
+    select(e.latLng.toJSON(), 'map_click');
+  });
   const drag = marker && select && marker.addListener('dragend', e => select(e.latLng?.toJSON() || marker.position?.toJSON?.() || marker.position, 'map_drag'));
   const centerDrag = centerPin && select && map.addListener('dragend', () => {
     const c = map.getCenter()?.toJSON();
@@ -88,13 +119,15 @@ async function googleMap(element, initial, select, label, centerPin) {
   };
 }
 
-export function PinMap({ fix, accuracy, label = 'Your live location', onSelect, useOpen = openMaps, satellite = false, onFallback, centerPin = false }) {
+export function PinMap({ fix, accuracy, label = 'Your live location', onSelect, onPoiSelect, useOpen = openMaps, satellite = false, onFallback, centerPin = false }) {
   const element = useRef(null);
   const latest = useRef();
+  const latestPoi = useRef();
   const [controller, setController] = useState(null);
   const [error, setError] = useState(false);
   const [fallback, setFallback] = useState(false);
   latest.current = onSelect;
+  latestPoi.current = onPoiSelect;
   const interactive = !!onSelect;
   const pt = entrance(fix);
   const visible = !!pt || interactive;
@@ -111,7 +144,8 @@ export function PinMap({ fix, accuracy, label = 'Your live location', onSelect, 
     const init = useLeaflet ? leafletMap : googleMap;
     // Delay initialization past the development StrictMode effect cleanup.
     Promise.resolve().then(() => active && init(element.current, pt,
-      interactive ? (...args) => latest.current(...args) : undefined, label, centerPin)).then(map => {
+      interactive ? (...args) => latest.current(...args) : undefined, label, centerPin,
+      (...args) => latestPoi.current?.(...args))).then(map => {
       if (!map) return;
       if (!active) return map.dispose();
       instance = map;
@@ -167,6 +201,8 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
   const [method, setMethod] = useState(value.selectionMethod || 'map_pin');
   const [place, setPlace] = useState(null);
   const [finding, setFinding] = useState(false);
+  const [selectedPoi, setSelectedPoi] = useState(null);
+  const [referenceLandmark, setReferenceLandmark] = useState(value.landmark || '');
   const [message, setMessage] = useState('Move the map under the pin, search, or use GPS.');
   useLayoutEffect(() => {
     const el = dialog.current;
@@ -275,9 +311,10 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
       }
       if (!moved && value.houseNumber) details.houseNumber = value.houseNumber;
       if (moved) Object.assign(details, { floorNumber: '', landmark: '', deliveryInstructions: '' });
+      if (referenceLandmark) details.landmark = referenceLandmark;
       Object.assign(details, { area: '', districtState: '', formattedAddress: '' });
     }
-    onConfirm({ ...details, coordinates: [pin.lng, pin.lat], latitude: pin.lat, longitude: pin.lng,
+    onConfirm({ ...details, ...(referenceLandmark ? { landmark: referenceLandmark } : {}), coordinates: [pin.lng, pin.lat], latitude: pin.lat, longitude: pin.lng,
       accuracy, confirmed: true, selectionMethod: method });
   }
   return createPortal(
@@ -298,13 +335,36 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
       </div>
       <div className="entrance-canvas">
         <PinMap fix={pin} accuracy={accuracy} satellite={satellite} label="Entrance map" onSelect={select}
-          useOpen={useOpen} centerPin onFallback={() => setOpen(true)} />
+          onPoiSelect={setSelectedPoi} useOpen={useOpen} centerPin onFallback={() => setOpen(true)} />
         <div className="center-pin-overlay pickup-dot" aria-hidden="true">
           <svg viewBox="0 0 32 44" width="34" height="46"><path fill="#d93025" d="M16 44C13 33 1 27 1 16a15 15 0 1 1 30 0c0 11-12 17-15 28Z"/><circle fill="#fff" cx="16" cy="16" r="6"/></svg>
         </div>
         {useOpen && <button className="entrance-layer" type="button" onClick={() => setSatellite(x => !x)}>
           {satellite ? 'Street map' : 'Satellite'}
         </button>}
+        {selectedPoi && (
+          <div className="poi-details-card" role="region" aria-label="Selected place details">
+            <div className="entrance-row">
+              <strong>{selectedPoi.name}</strong>
+              <button type="button" className="close-btn" aria-label="Close place details" onClick={() => setSelectedPoi(null)}><MdClose /></button>
+            </div>
+            <small>{selectedPoi.category}{pin && selectedPoi.location ? ` · ${Math.round(meters(pin, selectedPoi.location))} m from pin` : ''}</small>
+            {selectedPoi.address && <div className="poi-address">{selectedPoi.address}</div>}
+            {selectedPoi.location && <small>{selectedPoi.location.lat.toFixed(6)}, {selectedPoi.location.lng.toFixed(6)}</small>}
+            {!pickup && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-sm"
+                onClick={() => {
+                  setReferenceLandmark(selectedPoi.name);
+                  setMessage(`Reference landmark set: ${selectedPoi.name}. Delivery pin unchanged.`);
+                }}
+              >
+                Use as Reference Landmark
+              </button>
+            )}
+          </div>
+        )}
       </div>
       <div className="entrance-bottom">
         <div className="entrance-row">

@@ -37,7 +37,9 @@ function GoogleRouteMap({
     if (!ready) return;
     const instance = new sdk.Map(element.current, {
       mapId: import.meta.env.VITE_GOOGLE_MAP_ID || 'DEMO_MAP_ID',
-      center, zoom: 15, disableDefaultUI: true, clickableIcons: false, zoomControl: compact,
+      mapTypeId: 'roadmap',
+      center, zoom: 15, disableDefaultUI: false, clickableIcons: true, zoomControl: true,
+      mapTypeControl: true, fullscreenControl: true, streetViewControl: false,
       gestureHandling: compact ? 'cooperative' : 'greedy',
       maxZoom: 20,
     });
