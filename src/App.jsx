@@ -3,16 +3,17 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from './api';
 import Navbar from './components/Navbar';
 import DishCard from './components/DishCard';
-import CartDrawer from './components/CartDrawer';
-import AuthModal from './components/AuthModal';
-import OrdersModal from './components/OrdersModal';
-import DishModal from './components/DishModal';
 import Footer from './components/Footer';
-import ProfileModal from './components/ProfileModal';
-import ContactModal from './components/ContactModal';
-import OffersModal from './components/OffersModal';
-import PopularGallery from './components/PopularGallery';
 import ErrorBoundary from './components/ErrorBoundary';
+
+const CartDrawer = lazy(() => import('./components/CartDrawer'));
+const AuthModal = lazy(() => import('./components/AuthModal'));
+const OrdersModal = lazy(() => import('./components/OrdersModal'));
+const DishModal = lazy(() => import('./components/DishModal'));
+const ProfileModal = lazy(() => import('./components/ProfileModal'));
+const ContactModal = lazy(() => import('./components/ContactModal'));
+const OffersModal = lazy(() => import('./components/OffersModal'));
+const PopularGallery = lazy(() => import('./components/PopularGallery'));
 
 const AdminPanel = lazy(() => import('./components/AdminPanel'));
 const AdminLogin = lazy(() => import('./components/AdminLogin'));
@@ -396,14 +397,18 @@ export default function App() {
         onOpenProfile={() => setProfileOpen(true)}
       />
 
-      <OrdersModal
-        key={'orders-' + (user?.id || 'guest')}
-        isOpen={ordersOpen}
-        onOpen={() => setOrdersOpen(true)}
-        onClose={() => setOrdersOpen(false)}
-        user={user}
-        latestOrder={latestOrder}
-      />
+      {ordersOpen && (
+        <Suspense fallback={null}>
+          <OrdersModal
+            key={'orders-' + (user?.id || 'guest')}
+            isOpen={ordersOpen}
+            onOpen={() => setOrdersOpen(true)}
+            onClose={() => setOrdersOpen(false)}
+            user={user}
+            latestOrder={latestOrder}
+          />
+        </Suspense>
+      )}
 
       <section className="hero">
         <div className="hero-card">
@@ -449,8 +454,12 @@ export default function App() {
 
           <div className="hero-visual">
             <img
-              src="https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=900&q=80"
+              src="https://images.unsplash.com/photo-1504674900247-0877df9cc836?auto=format&fit=crop&w=720&fm=webp&q=75"
               alt="CHEFNAVI Signature Spread"
+              width={540}
+              height={360}
+              fetchPriority="high"
+              decoding="async"
             />
             <div className="hero-promo-tag">
               Free delivery on orders <span>₹499+</span>
@@ -501,8 +510,12 @@ export default function App() {
 
             <div style={{ borderRadius: 20, overflow: 'hidden', border: '1px solid var(--border)', height: 340 }}>
               <img
-                src="https://images.unsplash.com/photo-1556910103-1c02745aae4d?auto=format&fit=crop&w=900&q=80"
+                src="https://images.unsplash.com/photo-1556910103-1c02745aae4d?auto=format&fit=crop&w=560&fm=webp&q=75"
                 alt="CHEFNAVI Chef Cooking"
+                width={520}
+                height={340}
+                loading="lazy"
+                decoding="async"
                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
               />
             </div>
@@ -529,7 +542,11 @@ export default function App() {
         </div>
       </section>
 
-      <PopularGallery dishes={dishes} onSelectDish={setSelectedDish} />
+      {dishes.length > 0 && (
+        <Suspense fallback={null}>
+          <PopularGallery dishes={dishes} onSelectDish={setSelectedDish} />
+        </Suspense>
+      )}
 
       <main className="container" id="menu-section">
         <div className="filter-bar">
@@ -560,6 +577,7 @@ export default function App() {
             </button>
             <select
               className="sort-select"
+              aria-label="Sort dishes"
               value={sort}
               onChange={(e) => setSort(e.target.value)}
             >
@@ -608,28 +626,36 @@ export default function App() {
         )}
       </main>
 
-      <CartDrawer
-        key={user?.id || 'guest'}
-        isOpen={cartOpen}
-        onClose={() => setCartOpen(false)}
-        items={cart}
-        onIncrement={incrementItem}
-        onDecrement={decrementItem}
-        onClearCart={() => setCart([])}
-        user={user}
-        onOrderSuccess={handleOrderSuccess}
-      />
+      {cartOpen && (
+        <Suspense fallback={null}>
+          <CartDrawer
+            key={user?.id || 'guest'}
+            isOpen={cartOpen}
+            onClose={() => setCartOpen(false)}
+            items={cart}
+            onIncrement={incrementItem}
+            onDecrement={decrementItem}
+            onClearCart={() => setCart([])}
+            user={user}
+            onOrderSuccess={handleOrderSuccess}
+          />
+        </Suspense>
+      )}
 
-      <AuthModal
-        isOpen={authOpen}
-        onClose={() => setAuthOpen(false)}
-        onAuthSuccess={(loggedInUser) => {
-          setUser(loggedInUser);
-          if (loggedInUser?.role === 'admin') {
-            setAdminOpen(true);
-          }
-        }}
-      />
+      {authOpen && (
+        <Suspense fallback={null}>
+          <AuthModal
+            isOpen={authOpen}
+            onClose={() => setAuthOpen(false)}
+            onAuthSuccess={(loggedInUser) => {
+              setUser(loggedInUser);
+              if (loggedInUser?.role === 'admin') {
+                setAdminOpen(true);
+              }
+            }}
+          />
+        </Suspense>
+      )}
 
       {orderSuccessPopup && (
         <div className="overlay center" onClick={() => setOrderSuccessPopup(null)}>
@@ -669,11 +695,15 @@ export default function App() {
         </div>
       )}
 
-      <DishModal
-        dish={selectedDish}
-        onClose={() => setSelectedDish(null)}
-        onAdd={addToCart}
-      />
+      {selectedDish && (
+        <Suspense fallback={null}>
+          <DishModal
+            dish={selectedDish}
+            onClose={() => setSelectedDish(null)}
+            onAdd={addToCart}
+          />
+        </Suspense>
+      )}
 
       {partnerOpen && (
         <Suspense fallback={null}>
@@ -689,29 +719,41 @@ export default function App() {
         </Suspense>
       )}
 
-      <ProfileModal
-        isOpen={profileOpen}
-        onClose={() => setProfileOpen(false)}
-        user={user}
-        onUserUpdated={setUser}
-        onOpenOrders={() => setOrdersOpen(true)}
-        onLogout={handleLogout}
-        onResetTheme={() => setTheme('light')}
-      />
+      {profileOpen && (
+        <Suspense fallback={null}>
+          <ProfileModal
+            isOpen={profileOpen}
+            onClose={() => setProfileOpen(false)}
+            user={user}
+            onUserUpdated={setUser}
+            onOpenOrders={() => setOrdersOpen(true)}
+            onLogout={handleLogout}
+            onResetTheme={() => setTheme('light')}
+          />
+        </Suspense>
+      )}
 
-      <ContactModal
-        isOpen={contactOpen}
-        onClose={() => setContactOpen(false)}
-      />
+      {contactOpen && (
+        <Suspense fallback={null}>
+          <ContactModal
+            isOpen={contactOpen}
+            onClose={() => setContactOpen(false)}
+          />
+        </Suspense>
+      )}
 
-      <OffersModal
-        isOpen={offersOpen}
-        onClose={() => setOffersOpen(false)}
-        onApplyOffer={() => {
-          setOffersOpen(false);
-          setCartOpen(true);
-        }}
-      />
+      {offersOpen && (
+        <Suspense fallback={null}>
+          <OffersModal
+            isOpen={offersOpen}
+            onClose={() => setOffersOpen(false)}
+            onApplyOffer={() => {
+              setOffersOpen(false);
+              setCartOpen(true);
+            }}
+          />
+        </Suspense>
+      )}
 
       <a
         href={`https://wa.me/916379052630?text=${encodeURIComponent(

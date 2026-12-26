@@ -6,8 +6,8 @@
   --surface-alt: #e0f2fe;
   --ink: #0f172a;
   --ink-muted: #475569;
-  --accent: #0284c7;
-  --accent-dark: #0369a1;
+  --accent: #0369a1;
+  --accent-dark: #075985;
   --accent-soft: #e0f2fe;
   --veg: #1f8a4c;
   --nonveg: #c83e37;
@@ -934,7 +934,7 @@ img {
   bottom: 22px;
   right: 22px;
   z-index: 55;
-  background: #25D366;
+  background: #15803d;
   color: #fff;
   border-radius: 999px;
   padding: 12px 18px;
@@ -1320,7 +1320,7 @@ img {
     gap: 6px;
   }
   .nav-actions {
-    gap: 6px;
+    gap: 5px;
     flex-wrap: nowrap;
     flex-shrink: 0;
   }
@@ -1339,6 +1339,20 @@ img {
   .btn {
     padding: 8px 12px;
     font-size: 13px;
+  }
+  .brand {
+    min-width: 0;
+  }
+  .nav-actions .btn {
+    padding: 5px 7px;
+    font-size: 11.5px;
+    flex-shrink: 0;
+  }
+  .nav-actions .btn-ghost {
+    max-width: 76px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .hero {
     padding: 0 14px;

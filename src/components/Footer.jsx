@@ -10,8 +10,12 @@ export default function Footer({ onNavAction }) {
           <div className="footer-brand-col">
             <div className="brand" style={{ color: '#fff', marginBottom: 14 }} onClick={() => onNavAction('home')}>
               <img
-                src="/chefnavi-logo.jpg"
+                src="/chefnavi-logo.webp"
                 alt=""
+                width={40}
+                height={40}
+                loading="lazy"
+                decoding="async"
                 style={{ width: 40, height: 40, borderRadius: 12, objectFit: 'cover' }}
               />
               <div className="brand-text">
@@ -93,7 +97,7 @@ export default function Footer({ onNavAction }) {
           </div>
 
           <div className="footer-links-col">
-            <h4>Navigation</h4>
+            <h3>Navigation</h3>
             <ul>
               {NAV_ITEMS.map((item) => (
                 <li key={item.id}>
@@ -129,7 +133,7 @@ export default function Footer({ onNavAction }) {
           </div>
 
           <div className="footer-links-col">
-            <h4>External Links</h4>
+            <h3>External Links</h3>
             <ul>
               <li>
                 <a href="https://www.michelin.com" target="_blank" rel="noopener noreferrer">
@@ -160,7 +164,7 @@ export default function Footer({ onNavAction }) {
           </div>
 
           <div className="footer-map-col">
-            <h4>Find Our Central Kitchen</h4>
+            <h3>Find Our Central Kitchen</h3>
             <div className="footer-map-frame">
               <iframe
                 title="CHEFNAVI Central Kitchen Map"

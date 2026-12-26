@@ -123,8 +123,11 @@ export default function Navbar({
       <div className="nav-inner">
         <div className="brand" onClick={() => onNavAction('home')}>
           <img
-            src="/chefnavi-logo.jpg"
+            src="/chefnavi-logo.webp"
             alt=""
+            width={40}
+            height={40}
+            decoding="async"
             style={{ width: 40, height: 40, borderRadius: 12, objectFit: 'cover' }}
           />
           <div className="brand-text">
@@ -221,8 +224,8 @@ export default function Navbar({
 
           {(!user || user.role === 'customer') && (
             <button className="btn btn-primary" onClick={onOpenCart} aria-label="Cart" title="Cart">
-              <FaShoppingCart size={16} />
-              <span className="cart-badge">{cartCount}</span>
+              <FaShoppingCart size={16} aria-hidden="true" />
+              <span className="cart-badge" aria-hidden="true">{cartCount}</span>
             </button>
           )}
         </div>

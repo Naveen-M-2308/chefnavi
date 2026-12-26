@@ -53,6 +53,13 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
     if (window.google?.accounts?.id) {
       initGoogle();
     } else {
+      if (!document.querySelector('script[src*="accounts.google.com/gsi/client"]')) {
+        const s = document.createElement('script');
+        s.src = 'https://accounts.google.com/gsi/client';
+        s.async = true;
+        s.defer = true;
+        document.head.appendChild(s);
+      }
       const timer = setInterval(() => {
         if (window.google?.accounts?.id) {
           clearInterval(timer);

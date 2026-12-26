@@ -33,6 +33,7 @@ router.get('/', async (req, res) => {
     else if (sort === 'rating') sortObj = { rating: -1, reviewCount: -1 };
 
     const dishes = await Dish.find(filter).sort(sortObj);
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     res.json({ dishes, count: dishes.length });
   } catch (err) {
     res.status(500).json({ message: 'Failed to load dishes.', error: err.message });
@@ -45,6 +46,7 @@ router.get('/:id', validateObjectId, async (req, res) => {
     if (!dish) {
       return res.status(404).json({ message: 'Dish not found.' });
     }
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     res.json({ dish });
   } catch (err) {
     res.status(500).json({ message: 'Failed to load dish.', error: err.message });

@@ -1,0 +1,8 @@
+User-agent: *
+Allow: /
+Disallow: /admin
+Disallow: /restaurant
+Disallow: /delivery
+Disallow: /api/
+
+Sitemap: https://chefnavi.vercel.app/sitemap.xml

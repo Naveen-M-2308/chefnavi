@@ -35,6 +35,7 @@ router.get('/', async (_req, res) => {
     const restaurants = await Restaurant.find({ isApproved: { $ne: false }, applicationStatus: { $nin: ['rejected', 'suspended'] } })
       .select('-owner -fssaiNumber -rejectionReason -rejectedBy -approvalHistory')
       .sort({ rating: -1 });
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     res.json({ restaurants });
   } catch (err) {
     res.status(500).json({ message: 'Failed to load restaurants.', error: err.message });
@@ -357,6 +358,7 @@ router.get('/:id', validateObjectId, async (req, res) => {
       Dish.find({ restaurant: restaurant._id, inStock: true }),
       Review.find({ restaurant: restaurant._id }).populate('user', 'name').sort({ createdAt: -1 }),
     ]);
+    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
     res.json({ restaurant, dishes, reviews });
   } catch (err) {
     res.status(500).json({ message: 'Failed to load restaurant.', error: err.message });

@@ -114,6 +114,22 @@ export default function CartDrawer({
       }
 
       if (!window.Razorpay) {
+        await new Promise((resolve, reject) => {
+          const existing = document.querySelector('script[src*="checkout.razorpay.com/v1/checkout.js"]');
+          if (existing) {
+            existing.addEventListener('load', resolve, { once: true });
+            existing.addEventListener('error', reject, { once: true });
+            return;
+          }
+          const s = document.createElement('script');
+          s.src = 'https://checkout.razorpay.com/v1/checkout.js';
+          s.async = true;
+          s.onload = resolve;
+          s.onerror = reject;
+          document.head.appendChild(s);
+        }).catch(() => {});
+      }
+      if (!window.Razorpay) {
         throw new Error('Razorpay Checkout script failed to load. Please refresh.');
       }
 
