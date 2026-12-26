@@ -14,7 +14,12 @@ async function authenticate(token) {
     if (!await Session.exists({ _id: payload.sid, user: payload.id, expiresAt: { $gt: new Date() } })) return null;
   } else if (process.env.NODE_ENV !== 'test') return null;
   const user = await User.findById(payload.id);
-  if (!user || payload.role !== user.role || user.isActive === false || user.partnerApproved === false) return null;
+  if (!user || payload.role !== user.role || user.isActive === false) return null;
+  if (user.partnerApproved === false) {
+    if (user.role !== 'restaurant' || !user.restaurantId) return null;
+    const isRejected = await require('../models/Restaurant').exists({ _id: user.restaurantId, applicationStatus: 'rejected' });
+    if (!isRejected) return null;
+  }
   return user;
 }
 
@@ -29,7 +34,11 @@ function getToken(req) {
   return bearer?.startsWith('Bearer ') ? bearer.slice(7) : readCookie(req.headers, 'cn_session');
 }
 async function sendSession(req, res, user, status = 200) {
-  if (!user.isActive || !user.partnerApproved) return res.status(403).json({ message: 'Account unavailable.' });
+  let allowRejectedRestaurant = false;
+  if (user.isActive && !user.partnerApproved && user.role === 'restaurant' && user.restaurantId) {
+    allowRejectedRestaurant = Boolean(await require('../models/Restaurant').exists({ _id: user.restaurantId, applicationStatus: 'rejected' }));
+  }
+  if (!user.isActive || (!user.partnerApproved && !allowRejectedRestaurant)) return res.status(403).json({ message: 'Account unavailable.' });
   const maxAge = user.role === 'admin' ? 8 * 3600000 : 7 * 86400000;
   const session = await Session.create({ user: user.id, expiresAt: Date.now() + maxAge,
     device: (req.get('user-agent') || 'API client').slice(0, 180) });

@@ -23,6 +23,7 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess, ini
   const [ownerName, setOwnerName] = useState('');
   const [restaurantName, setRestaurantName] = useState('');
   const [address, setAddress] = useState('');
+  const [pinCode, setPinCode] = useState('');
   const [fssaiNumber, setFssaiNumber] = useState('');
 
   // Delivery register
@@ -108,6 +109,16 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess, ini
       setError('Please verify your email with OTP before registering.');
       return;
     }
+    const cleanPhoneDigits = phone.replace(/[\s\-().+]/g, '');
+    const validPhone = /^(?:91|0)?[6-9]\d{9}$/.test(cleanPhoneDigits);
+    if (!validPhone) {
+      setError('Enter a valid 10-digit Indian mobile number (+91).');
+      return;
+    }
+    if (role === 'restaurant' && !/^6\d{5}$/.test(pinCode.trim())) {
+      setError('Enter a valid 6-digit Tamil Nadu PIN code (starts with 6).');
+      return;
+    }
     setError('');
     setLoading(true);
     try {
@@ -120,6 +131,7 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess, ini
               password,
               restaurantName,
               city,
+              pinCode: pinCode.trim(),
               address,
               phone,
               fssaiNumber,
@@ -241,7 +253,8 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess, ini
               <>
                 <div className="form-group"><label>Owner Name</label><input required value={ownerName} onChange={(e) => setOwnerName(e.target.value)} /></div>
                 <div className="form-group"><label>Restaurant Name</label><input required value={restaurantName} onChange={(e) => setRestaurantName(e.target.value)} /></div>
-                <div className="form-group"><label>City</label><input required value={city} onChange={e => setCity(e.target.value)} /></div>
+                <div className="form-group"><label>City (Tamil Nadu)</label><input required value={city} onChange={e => setCity(e.target.value)} /></div>
+                <div className="form-group"><label>PIN Code (6 digits)</label><input required maxLength={6} inputMode="numeric" pattern="6[0-9]{5}" placeholder="e.g. 641001" value={pinCode} onChange={(e) => setPinCode(e.target.value.replace(/\D/g, '').slice(0, 6))} /></div>
                 <div className="form-group"><label>FSSAI Certificate / License No.</label><input required placeholder="e.g. 11224334000918" value={fssaiNumber} onChange={(e) => setFssaiNumber(e.target.value)} /></div>
                 <div className="form-group"><label>Address</label><input required value={address} onChange={(e) => setAddress(e.target.value)} /></div>
               </>

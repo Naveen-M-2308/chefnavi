@@ -20,6 +20,7 @@ const dishSchema = new mongoose.Schema(
     isSpicy: { type: Boolean, default: false },
     isFeatured: { type: Boolean, default: false },
     image: { type: String, required: true },
+    imagePublicId: { type: String, default: '' },
     tags: [{ type: String }],
     inStock: { type: Boolean, default: true },
     restaurant: { type: mongoose.Schema.Types.ObjectId, ref: 'Restaurant', default: null },

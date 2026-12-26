@@ -14,10 +14,19 @@ const userSchema = new mongoose.Schema(
     restaurantId: { type: mongoose.Schema.Types.ObjectId, ref: 'Restaurant', default: null },
     deliveryPartnerId: { type: mongoose.Schema.Types.ObjectId, ref: 'DeliveryPartner', default: null },
     phone: { type: String, default: '' },
+    normalizedPhone: { type: String, default: undefined },
     address: { type: String, default: '' },
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }
+);
+
+userSchema.index(
+  { normalizedPhone: 1, role: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { role: 'restaurant', normalizedPhone: { $type: 'string', $gt: '' } },
+  }
 );
 
 userSchema.methods.comparePassword = function (plainPassword) {

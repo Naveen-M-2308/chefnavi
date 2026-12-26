@@ -13,9 +13,11 @@ const router = express.Router();
 const { handler, check, changeKitchen } = require('../services/delivery');
 const { changed } = require('../services/realtime');
 const { point } = require('../models/GeoPoint');
+const { normalizeIndianPhone, validateTamilNaduPinCode, isWithinTamilNadu } = require('../services/restaurantValidation');
+const { MAX_IMAGE_BYTES, detectImageType, parseMultipartSingleImage, uploadImageBuffer, destroyImageAsset } = require('../services/imageUpload');
 
 const menuFields = ['name', 'description', 'category', 'price', 'originalPrice', 'prepTime',
-  'calories', 'isVeg', 'isSpicy', 'image', 'tags', 'inStock'];
+  'calories', 'isVeg', 'isSpicy', 'image', 'imagePublicId', 'tags', 'inStock'];
 const menuData = body => Object.fromEntries(menuFields.filter(key => Object.hasOwn(body, key)).map(key => [key, body[key]]));
 function kitchenView(o) {
   const view = { _id: o._id, orderNumber: o.orderNumber, status: o.status, deliveryStatus: o.deliveryStatus,
@@ -30,7 +32,9 @@ function kitchenView(o) {
 // Public: Browse approved restaurants
 router.get('/', async (_req, res) => {
   try {
-    const restaurants = await Restaurant.find({ isApproved: { $ne: false } }).select('-owner -fssaiNumber').sort({ rating: -1 });
+    const restaurants = await Restaurant.find({ isApproved: { $ne: false }, applicationStatus: { $nin: ['rejected', 'suspended'] } })
+      .select('-owner -fssaiNumber -rejectionReason -rejectedBy -approvalHistory')
+      .sort({ rating: -1 });
     res.json({ restaurants });
   } catch (err) {
     res.status(500).json({ message: 'Failed to load restaurants.', error: err.message });
@@ -40,17 +44,29 @@ router.get('/', async (_req, res) => {
 // Public: Register a new Restaurant + Owner account
 router.post('/register', authLimiter, async (req, res) => {
   try {
-    const { ownerName, email, password, restaurantName, branchCode, address, city, phone, cuisineType, fssaiNumber } = req.body;
-    if (!ownerName || !email || !password || !restaurantName || !address || !phone) {
-      return res.status(400).json({ message: 'All required restaurant fields must be filled.' });
+    const { ownerName, email, password, restaurantName, branchCode, address, city, pinCode, phone, cuisineType, fssaiNumber } = req.body;
+    if (!ownerName || !email || !password || !restaurantName || !address || !phone || !pinCode) {
+      return res.status(400).json({ message: 'All required restaurant fields (including 6-digit PIN code) must be filled.' });
     }
     if (typeof password !== 'string' || password.length < 8 || Buffer.byteLength(password) > 72) {
       return res.status(400).json({ message: 'Password must be at least 8 characters and at most 72 bytes.' });
+    }
+    const normalizedPhone = normalizeIndianPhone(phone);
+    if (!normalizedPhone) {
+      return res.status(400).json({ message: 'Enter a valid 10-digit Indian mobile number (+91).' });
+    }
+    const cleanPin = validateTamilNaduPinCode(pinCode);
+    if (!cleanPin) {
+      return res.status(400).json({ message: 'Enter a valid 6-digit Tamil Nadu PIN code (starts with 6).' });
     }
 
     const existing = await User.findOne({ email: email.toLowerCase().trim() });
     if (existing) {
       return res.status(409).json({ message: 'An account with this email already exists.' });
+    }
+    const dupPhone = await User.findOne({ role: 'restaurant', normalizedPhone });
+    if (dupPhone) {
+      return res.status(409).json({ message: 'A restaurant account with this phone number already exists.' });
     }
 
     const verification = await require('../models/OTPVerification').findOneAndUpdate({
@@ -64,7 +80,8 @@ router.post('/register', authLimiter, async (req, res) => {
       name: ownerName.trim(),
       email: email.toLowerCase().trim(),
       passwordHash,
-      phone: phone.trim(),
+      phone: normalizedPhone,
+      normalizedPhone,
       address: address.trim(),
       role: 'restaurant',
       partnerApproved: false,
@@ -76,12 +93,15 @@ router.post('/register', authLimiter, async (req, res) => {
       branchCode: code,
       address: address.trim(),
       city: city || '',
-      phone: phone.trim(),
+      pinCode: cleanPin,
+      phone: normalizedPhone,
       cuisineType: cuisineType || 'Multi-Cuisine Gourmet',
       fssaiNumber: (fssaiNumber || '').trim(),
       owner: user._id,
       isOpen: true,
       isApproved: false,
+      applicationStatus: 'pending',
+      approvalHistory: [{ status: 'pending', actedAt: new Date() }],
     });
 
     user.restaurantId = restaurant._id;
@@ -94,6 +114,9 @@ router.post('/register', authLimiter, async (req, res) => {
       restaurant,
     });
   } catch (err) {
+    if (err?.code === 11000) {
+      return res.status(409).json({ message: 'A restaurant account with this email or phone number already exists.' });
+    }
     res.status(500).json({ message: 'Restaurant registration failed.', error: err.message });
   }
 });
@@ -133,12 +156,25 @@ router.get('/me/dashboard', async (req, res) => {
 
 router.put('/me/profile', async (req, res) => {
   try {
-    const allowed = ['name','phone','address','city','openHours','isOpen','cuisineType','image'];
+    const allowed = ['name', 'phone', 'address', 'city', 'pinCode', 'openHours', 'isOpen', 'cuisineType', 'image', 'logoUrl', 'logoPublicId', 'coverImage', 'coverPublicId'];
     const update = Object.fromEntries(allowed.filter(k => k in req.body).map(k => [k, req.body[k]]));
+    if ('pinCode' in update && update.pinCode !== '') {
+      const cleanPin = validateTamilNaduPinCode(update.pinCode);
+      if (!cleanPin) return res.status(400).json({ message: 'Enter a valid 6-digit Tamil Nadu PIN code (starts with 6).' });
+      update.pinCode = cleanPin;
+    }
+    if ('phone' in update && update.phone !== '') {
+      const cleanPhone = normalizeIndianPhone(update.phone);
+      if (!cleanPhone) return res.status(400).json({ message: 'Enter a valid 10-digit Indian mobile number (+91).' });
+      update.phone = cleanPhone;
+    }
     if (req.body.pickupLocation) {
       const geo = point(req.body.pickupLocation);
       if (!geo && (req.body.pickupLocation.lat != null || req.body.pickupLocation.lng != null)) {
         return res.status(400).json({ message: 'Invalid pickup coordinates.' });
+      }
+      if (geo && !isWithinTamilNadu(req.body.pickupLocation)) {
+        return res.status(400).json({ message: 'Pickup coordinates must be within Tamil Nadu service area.' });
       }
       update.pickupLocation = req.body.pickupLocation;
       update.geo = geo;
@@ -156,6 +192,82 @@ router.put('/me/profile', async (req, res) => {
   } catch (err) {
     res.status(400).json({ message: 'Failed to update restaurant profile.', error: err.message });
   }
+});
+
+router.put('/me/resubmit', async (req, res) => {
+  try {
+    const rest = await Restaurant.findById(req.user.restaurantId);
+    if (!rest) return res.status(404).json({ message: 'Restaurant not found.' });
+    if (rest.applicationStatus !== 'rejected') {
+      return res.status(409).json({ message: 'Only rejected applications can be resubmitted.' });
+    }
+    const allowed = ['name', 'address', 'city', 'pinCode', 'phone', 'cuisineType', 'fssaiNumber', 'openHours'];
+    const update = Object.fromEntries(allowed.filter(k => k in req.body).map(k => [k, req.body[k]]));
+    if ('pinCode' in update) {
+      const cleanPin = validateTamilNaduPinCode(update.pinCode);
+      if (!cleanPin) return res.status(400).json({ message: 'Enter a valid 6-digit Tamil Nadu PIN code (starts with 6).' });
+      update.pinCode = cleanPin;
+    }
+    if ('phone' in update) {
+      const cleanPhone = normalizeIndianPhone(update.phone);
+      if (!cleanPhone) return res.status(400).json({ message: 'Enter a valid 10-digit Indian mobile number (+91).' });
+      update.phone = cleanPhone;
+    }
+    const updated = await Restaurant.findByIdAndUpdate(
+      rest._id,
+      {
+        $set: { ...update, applicationStatus: 'pending', isApproved: false, rejectionReason: '' },
+        $push: { approvalHistory: { status: 'resubmitted', reason: '', actedBy: req.user._id, actedAt: new Date() } },
+      },
+      { returnDocument: 'after', runValidators: true }
+    );
+    await User.updateOne({ _id: req.user._id }, { partnerApproved: false });
+    res.json({ restaurant: updated, message: 'Application resubmitted for Admin review.' });
+  } catch (err) {
+    res.status(400).json({ message: 'Failed to resubmit application.', error: err.message });
+  }
+});
+
+router.post('/me/upload', authLimiter, express.raw({ type: 'multipart/form-data', limit: '6mb' }), async (req, res) => {
+  try {
+    const parsed = parseMultipartSingleImage(req.body, req.headers['content-type']);
+    if (!parsed) return res.status(400).json({ message: 'Attach an image file in the "image" field.' });
+    if (parsed.file.data.length > MAX_IMAGE_BYTES) {
+      return res.status(413).json({ message: 'Image must be 5 MB or smaller.' });
+    }
+    const detected = detectImageType(parsed.file.data);
+    if (!detected) {
+      return res.status(400).json({ message: 'Unsupported or invalid image format. Upload JPEG, PNG, or WebP.' });
+    }
+    const assetType = ['logo', 'cover', 'dish'].includes(parsed.assetType) ? parsed.assetType : 'dish';
+    const folder = `chefnavi/restaurants/${req.user.restaurantId}/${assetType}`;
+    const uploaded = await uploadImageBuffer(parsed.file.data, detected.mime, folder);
+    res.status(201).json(uploaded);
+  } catch (err) {
+    res.status(err.status || 500).json({ message: err.message || 'Image upload failed.' });
+  }
+});
+
+router.delete('/me/upload', async (req, res) => {
+  try {
+    const { publicId } = req.body || {};
+    const prefix = `chefnavi/restaurants/${req.user.restaurantId}/`;
+    if (!publicId || !String(publicId).startsWith(prefix)) {
+      return res.status(403).json({ message: 'Cannot delete assets outside your restaurant.' });
+    }
+    const deleted = await destroyImageAsset(publicId);
+    res.json({ deleted });
+  } catch (err) {
+    res.status(500).json({ message: 'Failed to delete image.', error: err.message });
+  }
+});
+
+router.use(['/me/dishes', '/me/orders'], async (req, res, next) => {
+  const rest = await Restaurant.findById(req.user.restaurantId).select('isApproved applicationStatus');
+  if (!req.user.partnerApproved || rest?.isApproved === false || rest?.applicationStatus === 'rejected') {
+    return res.status(403).json({ message: 'Approved restaurant status is required for menu and order operations.' });
+  }
+  next();
 });
 
 router.get('/me/dishes', async (req, res) => {
@@ -233,7 +345,11 @@ router.post('/me/orders/:id/pickup-otp/refresh', validateObjectId, handler(async
 // Public: Single restaurant details + menu + reviews
 router.get('/:id', validateObjectId, async (req, res) => {
   try {
-    const restaurant = await Restaurant.findOne({ _id: req.params.id, isApproved: { $ne: false } }).select('-owner -fssaiNumber');
+    const restaurant = await Restaurant.findOne({
+      _id: req.params.id,
+      isApproved: { $ne: false },
+      applicationStatus: { $nin: ['rejected', 'suspended'] },
+    }).select('-owner -fssaiNumber -rejectionReason -rejectedBy -approvalHistory');
     if (!restaurant) return res.status(404).json({ message: 'Restaurant not found.' });
     const [dishes, reviews] = await Promise.all([
       Dish.find({ restaurant: restaurant._id, inStock: true }),

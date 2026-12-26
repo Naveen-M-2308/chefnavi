@@ -74,8 +74,16 @@ router.post('/login', async (req, res) => {
     if (user.isActive === false) {
       return res.status(403).json({ message: 'Your account has been suspended. Contact support.' });
     }
-    if ((user.role === 'delivery' || user.role === 'restaurant') && user.partnerApproved === false) {
+    if (user.role === 'delivery' && user.partnerApproved === false) {
       return res.status(403).json({ message: 'Your partner account is pending Admin approval.' });
+    }
+    if (user.role === 'restaurant' && user.partnerApproved === false) {
+      const rest = user.restaurantId
+        ? await require('../models/Restaurant').findById(user.restaurantId).select('applicationStatus rejectionReason')
+        : null;
+      if (rest?.applicationStatus !== 'rejected') {
+        return res.status(403).json({ message: 'Your partner account is pending Admin approval.' });
+      }
     }
     if (req.body.portal && req.body.portal !== user.role) return res.status(403).json({ message: 'Use the correct login page.' });
     if (!await require('../services/adminLogin')(req, res, user)) return;

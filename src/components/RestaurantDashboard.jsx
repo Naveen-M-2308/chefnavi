@@ -30,6 +30,32 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
   const [editingId, setEditingId] = useState(null);
   const [toast, setToast] = useState('');
   const [error, setError] = useState('');
+  const [uploadState, setUploadState] = useState({});
+
+  async function handleImageUpload(key, assetType, file, onSuccess) {
+    if (!file) return;
+    if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+      setError('Upload a JPEG, PNG, or WebP image.');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setError('Image must be 5 MB or smaller.');
+      return;
+    }
+    setError('');
+    setUploadState((prev) => ({ ...prev, [key]: { uploading: true, progress: 0 } }));
+    try {
+      const res = await api.restaurantUploadImage(file, assetType, (progress) => {
+        setUploadState((prev) => ({ ...prev, [key]: { uploading: true, progress } }));
+      });
+      onSuccess(res);
+      notify('Image uploaded.');
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setUploadState((prev) => ({ ...prev, [key]: { uploading: false, progress: 0 } }));
+    }
+  }
 
   function notify(msg) {
     setToast(msg);
@@ -138,9 +164,43 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
       <main className="admin-main">
         <div className="admin-topbar">
           <h2 style={{ margin: 0 }}>{TABS.find((t) => t.id === tab)?.label}</h2>
-          {toast && <span className="admin-toast">{toast}</span>}
+          <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
+            {profile?.applicationStatus && (
+              <span className="status-pill" style={{ textTransform: 'capitalize' }}>
+                Status: {profile.applicationStatus}
+              </span>
+            )}
+            {toast && <span className="admin-toast">{toast}</span>}
+          </div>
         </div>
         {error && <div className="error-banner">{error}</div>}
+        {profile?.applicationStatus === 'rejected' && (
+          <div className="error-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+            <div>
+              <strong>Application Rejected:</strong> {profile.rejectionReason || 'Please review your restaurant details and resubmit.'}
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={async () => {
+                try {
+                  const res = await api.restaurantResubmit({
+                    name: profile.name,
+                    address: profile.address,
+                    city: profile.city,
+                    pinCode: profile.pinCode,
+                    phone: profile.phone,
+                    openHours: profile.openHours,
+                  });
+                  setProfile(res.restaurant);
+                  notify(res.message || 'Application resubmitted.');
+                } catch (err) { setError(err.message); }
+              }}
+            >
+              Resubmit for Review
+            </button>
+          </div>
+        )}
 
         {tab === 'dashboard' && dash && (
           <div>
@@ -232,6 +292,32 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
               <input placeholder="Category" value={dishForm.category} onChange={(e) => setDishForm({ ...dishForm, category: e.target.value })} />
               <input type="number" required placeholder="Price" value={dishForm.price} onChange={(e) => setDishForm({ ...dishForm, price: e.target.value })} />
               <input required placeholder="Image URL" value={dishForm.image} onChange={(e) => setDishForm({ ...dishForm, image: e.target.value })} />
+              <div style={{ gridColumn: '1 / -1', display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' }}>
+                <label className="btn btn-ghost btn-sm" style={{ cursor: 'pointer' }}>
+                  {uploadState.dish?.uploading ? `Uploading ${uploadState.dish.progress}%` : 'Upload Dish Photo (JPG/PNG/WebP, max 5MB)'}
+                  <input
+                    type="file"
+                    accept="image/jpeg,image/png,image/webp"
+                    hidden
+                    onChange={(e) => handleImageUpload('dish', 'dish', e.target.files?.[0], (res) => {
+                      setDishForm((f) => ({ ...f, image: res.url, imagePublicId: res.publicId }));
+                    })}
+                  />
+                </label>
+                {dishForm.image && <img src={dishForm.image} alt="Dish preview" style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 8 }} />}
+                {dishForm.imagePublicId && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={async () => {
+                      await api.restaurantDeleteImage(dishForm.imagePublicId).catch(() => {});
+                      setDishForm((f) => ({ ...f, image: '', imagePublicId: '' }));
+                    }}
+                  >
+                    Remove Uploaded Photo
+                  </button>
+                )}
+              </div>
               <textarea style={{ gridColumn: '1 / -1' }} required placeholder="Description" value={dishForm.description} onChange={(e) => setDishForm({ ...dishForm, description: e.target.value })} />
               <div style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
                 <label><input type="checkbox" checked={dishForm.isVeg} onChange={(e) => setDishForm({ ...dishForm, isVeg: e.target.checked })} /> Veg</label>
@@ -268,7 +354,34 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
             <input required placeholder="Restaurant Name" value={profile.name || ''} onChange={(e) => setProfile({ ...profile, name: e.target.value })} />
             <input required placeholder="Phone" value={profile.phone || ''} onChange={(e) => setProfile({ ...profile, phone: e.target.value })} />
             <input required placeholder="Address" value={profile.address || ''} onChange={(e) => setProfile({ ...profile, address: e.target.value })} />
+            <input required maxLength={6} inputMode="numeric" placeholder="PIN Code (6 digits)" value={profile.pinCode || ''} onChange={(e) => setProfile({ ...profile, pinCode: e.target.value.replace(/\D/g, '').slice(0, 6) })} />
             <input placeholder="Open Hours" value={profile.openHours || ''} onChange={(e) => setProfile({ ...profile, openHours: e.target.value })} />
+            <div style={{ gridColumn: '1 / -1', display: 'flex', gap: 16, flexWrap: 'wrap', alignItems: 'center' }}>
+              <label className="btn btn-ghost btn-sm" style={{ cursor: 'pointer' }}>
+                {uploadState.logo?.uploading ? `Uploading Logo ${uploadState.logo.progress}%` : 'Upload Logo (max 5MB)'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  hidden
+                  onChange={(e) => handleImageUpload('logo', 'logo', e.target.files?.[0], (res) => {
+                    setProfile((p) => ({ ...p, logoUrl: res.url, logoPublicId: res.publicId }));
+                  })}
+                />
+              </label>
+              {profile.logoUrl && <img src={profile.logoUrl} alt="Logo preview" style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 8 }} />}
+              <label className="btn btn-ghost btn-sm" style={{ cursor: 'pointer' }}>
+                {uploadState.cover?.uploading ? `Uploading Cover ${uploadState.cover.progress}%` : 'Upload Cover (max 5MB)'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  hidden
+                  onChange={(e) => handleImageUpload('cover', 'cover', e.target.files?.[0], (res) => {
+                    setProfile((p) => ({ ...p, coverImage: res.url, coverPublicId: res.publicId, image: res.url }));
+                  })}
+                />
+              </label>
+              {(profile.coverImage || profile.image) && <img src={profile.coverImage || profile.image} alt="Cover preview" style={{ width: 72, height: 48, objectFit: 'cover', borderRadius: 8 }} />}
+            </div>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <input type="checkbox" checked={profile.isOpen} onChange={(e) => setProfile({ ...profile, isOpen: e.target.checked })} />
               Accepting Orders (Open)

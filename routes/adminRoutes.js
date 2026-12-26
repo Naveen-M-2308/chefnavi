@@ -489,8 +489,8 @@ function registerCrud(pathName, Model, sortObj = { createdAt: -1 }, allowedField
 }
 
 registerCrud('/restaurants', Restaurant, { createdAt: -1 }, [
-  'name', 'branchCode', 'address', 'city', 'phone', 'openHours', 'cuisineType',
-  'isOpen', 'isApproved', 'image', 'fssaiNumber', 'pickupLocation', 'geo',
+  'name', 'branchCode', 'address', 'city', 'pinCode', 'phone', 'openHours', 'cuisineType',
+  'isOpen', 'isApproved', 'applicationStatus', 'image', 'logoUrl', 'coverImage', 'fssaiNumber', 'pickupLocation', 'geo',
 ]);
 registerCrud('/categories', Category, { sortOrder: 1, name: 1 }, [
   'name', 'slug', 'icon', 'description', 'sortOrder', 'isActive',
@@ -509,9 +509,14 @@ router.get('/pending-partners', async (_req, res) => {
       role: { $in: ['delivery', 'restaurant'] },
       partnerApproved: false, isActive: true,
     })
-      .select('name email phone role createdAt deliveryPartnerId restaurantId').populate('deliveryPartnerId', 'drivingLicence profileImage vehicleType vehicleNumber')
+      .select('name email phone role createdAt deliveryPartnerId restaurantId')
+      .populate('deliveryPartnerId', 'drivingLicence profileImage vehicleType vehicleNumber')
+      .populate('restaurantId', 'name branchCode address city pinCode fssaiNumber applicationStatus rejectionReason')
       .sort({ createdAt: -1 });
-    res.json({ pendingPartners: users });
+    const pendingPartners = users.filter(
+      (u) => u.role !== 'restaurant' || u.restaurantId?.applicationStatus !== 'rejected'
+    );
+    res.json({ pendingPartners });
   } catch (err) {
     res.status(500).json({ message: 'Failed to load pending partners.', error: err.message });
   }
@@ -520,12 +525,20 @@ router.get('/pending-partners', async (_req, res) => {
 router.patch('/partners/:userId/approve', async (req, res) => {
   try {
     const user = await User.findOneAndUpdate(
-      { _id: req.params.userId, isActive: true, partnerApproved: false, role: { $in: ['delivery','restaurant'] } },
+      { _id: req.params.userId, isActive: true, partnerApproved: false, role: { $in: ['delivery', 'restaurant'] } },
       { partnerApproved: true },
       { returnDocument: 'after' }
     );
     if (!user) return res.status(404).json({ message: 'Partner user not found.' });
-    if (user.restaurantId) await Restaurant.updateOne({ _id: user.restaurantId }, { isApproved: true });
+    if (user.restaurantId) {
+      await Restaurant.updateOne(
+        { _id: user.restaurantId },
+        {
+          $set: { isApproved: true, applicationStatus: 'approved', rejectionReason: '' },
+          $push: { approvalHistory: { status: 'approved', reason: '', actedBy: req.user._id, actedAt: new Date() } },
+        }
+      );
+    }
     res.json({ user: user.toSafeJSON() });
   } catch (err) {
     res.status(400).json({ message: 'Failed to approve partner.', error: err.message });
@@ -534,9 +547,31 @@ router.patch('/partners/:userId/approve', async (req, res) => {
 
 router.delete('/partners/:userId/reject', async (req, res) => {
   try {
-    const user = await User.findOneAndUpdate({ _id: req.params.userId, partnerApproved: false,
-      role: { $in: ['delivery', 'restaurant'] } }, { isActive: false });
-    if (!user) return res.status(404).json({ message: 'Partner user not found.' });
+    const existing = await User.findOne({ _id: req.params.userId, partnerApproved: false, role: { $in: ['delivery', 'restaurant'] } });
+    if (!existing) return res.status(404).json({ message: 'Partner user not found.' });
+    if (existing.role === 'restaurant') {
+      const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim() : '';
+      if (reason.length < 5) {
+        return res.status(400).json({ message: 'Provide a meaningful rejection reason (at least 5 characters).' });
+      }
+      if (existing.restaurantId) {
+        await Restaurant.updateOne(
+          { _id: existing.restaurantId },
+          {
+            $set: {
+              isApproved: false,
+              applicationStatus: 'rejected',
+              rejectionReason: reason,
+              rejectedAt: new Date(),
+              rejectedBy: req.user._id,
+            },
+            $push: { approvalHistory: { status: 'rejected', reason, actedBy: req.user._id, actedAt: new Date() } },
+          }
+        );
+      }
+      return res.json({ message: 'Restaurant application rejected with reason.', rejectionReason: reason });
+    }
+    await User.updateOne({ _id: existing._id }, { isActive: false });
     res.json({ message: 'Registration rejected and archived.' });
   } catch (err) {
     res.status(400).json({ message: 'Failed to reject partner.', error: err.message });

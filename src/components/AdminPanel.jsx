@@ -42,6 +42,7 @@ export default function AdminPanel({ onClose, onDataChanged }) {
   // Data states
   const [dash, setDash] = useState(null);
   const [pendingPartners, setPendingPartners] = useState([]);
+  const [rejectModal, setRejectModal] = useState(null);
   const [dishes, setDishes] = useState([]);
   const [orders, setOrders] = useState([]);
   const [orderStatusFilter, setOrderStatusFilter] = useState('All');
@@ -398,6 +399,10 @@ export default function AdminPanel({ onClose, onDataChanged }) {
                             type="button"
                             className="btn btn-ghost btn-sm"
                             onClick={async () => {
+                              if (p.role === 'restaurant') {
+                                setRejectModal({ userId: p._id, name: p.restaurantId?.name || p.name, reason: '' });
+                                return;
+                              }
                               await api.adminRejectPartner(p._id);
                               setPendingPartners((prev) => prev.filter((x) => x._id !== p._id));
                             }}
@@ -910,7 +915,7 @@ export default function AdminPanel({ onClose, onDataChanged }) {
                         <td>{p.phone}</td>
                         <td style={{ display: 'flex', gap: 8 }}>
                           <button type="button" className="btn btn-primary btn-sm" style={{ background: 'var(--veg)' }} onClick={async () => { await api.adminApprovePartner(p._id); setPendingPartners((prev) => prev.filter((x) => x._id !== p._id)); }}>Approve</button>
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={async () => { await api.adminRejectPartner(p._id); setPendingPartners((prev) => prev.filter((x) => x._id !== p._id)); }}>Reject</button>
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRejectModal({ userId: p._id, name: p.restaurantId?.name || p.name, reason: '' })}>Reject</button>
                         </td>
                       </tr>
                     ))}
@@ -1029,7 +1034,7 @@ export default function AdminPanel({ onClose, onDataChanged }) {
                         <td>{p.phone}</td>
                         <td style={{ display: 'flex', gap: 8 }}>
                           <button type="button" className="btn btn-primary btn-sm" style={{ background: 'var(--veg)' }} onClick={async () => { await api.adminApprovePartner(p._id); setPendingPartners((prev) => prev.filter((x) => x._id !== p._id)); }}>Approve</button>
-                          <button type="button" className="btn btn-ghost btn-sm" onClick={async () => { await api.adminRejectPartner(p._id); setPendingPartners((prev) => prev.filter((x) => x._id !== p._id)); }}>Reject</button>
+                          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setRejectModal({ userId: p._id, name: p.restaurantId?.name || p.name, reason: '' })}>Reject</button>
                         </td>
                       </tr>
                     ))}
@@ -1141,6 +1146,45 @@ export default function AdminPanel({ onClose, onDataChanged }) {
           </div>
         )}
       </main>
+      {rejectModal && (
+        <div className="overlay center" onClick={() => setRejectModal(null)}>
+          <div className="modal" role="dialog" aria-modal="true" aria-labelledby="reject-modal-title" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3 id="reject-modal-title" style={{ margin: 0 }}>Reject Restaurant Application</h3>
+              <button type="button" className="close-btn" aria-label="Close" onClick={() => setRejectModal(null)}>×</button>
+            </div>
+            <p style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+              Provide a clear rejection reason for <strong>{rejectModal.name}</strong> (minimum 5 characters). The owner will see this reason to correct and resubmit.
+            </p>
+            <form onSubmit={async (e) => {
+              e.preventDefault();
+              if (rejectModal.reason.trim().length < 5) return;
+              await api.adminRejectPartner(rejectModal.userId, rejectModal.reason.trim());
+              setPendingPartners((prev) => prev.filter((x) => x._id !== rejectModal.userId));
+              setRejectModal(null);
+              notify('Restaurant application rejected with reason.');
+            }}>
+              <label className="form-group">
+                Rejection Reason
+                <textarea
+                  required
+                  minLength={5}
+                  rows={3}
+                  placeholder="e.g. Incomplete Tamil Nadu pickup address or invalid FSSAI format"
+                  value={rejectModal.reason}
+                  onChange={(e) => setRejectModal({ ...rejectModal, reason: e.target.value })}
+                />
+              </label>
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: 12 }}>
+                <button type="button" className="btn btn-ghost" onClick={() => setRejectModal(null)}>Cancel</button>
+                <button type="submit" className="btn btn-primary" style={{ background: 'var(--nonveg)' }} disabled={rejectModal.reason.trim().length < 5}>
+                  Confirm Rejection
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

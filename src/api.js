@@ -82,6 +82,21 @@ export const api = {
   registerRestaurant: (payload) => request('POST', '/restaurants/register', payload),
   restaurantDashboard: () => request('GET', '/restaurants/me/dashboard'),
   restaurantUpdateProfile: (payload) => request('PUT', '/restaurants/me/profile', payload),
+  restaurantResubmit: (payload) => request('PUT', '/restaurants/me/resubmit', payload),
+  restaurantUploadImage: (file, assetType = 'dish', onProgress) => {
+    const form = new FormData();
+    form.append('assetType', assetType);
+    form.append('image', file);
+    return http.post('/restaurants/me/upload', form, {
+      headers: { 'Content-Type': 'multipart/form-data' },
+      onUploadProgress: (e) => {
+        if (e.total && typeof onProgress === 'function') {
+          onProgress(Math.round((e.loaded / e.total) * 100));
+        }
+      },
+    }).then((r) => r.data);
+  },
+  restaurantDeleteImage: (publicId) => request('DELETE', '/restaurants/me/upload', { publicId }),
   restaurantDishes: () => request('GET', '/restaurants/me/dishes'),
   restaurantAddDish: (payload) => request('POST', '/restaurants/me/dishes', payload),
   restaurantUpdateDish: (id, payload) => request('PUT', `/restaurants/me/dishes/${id}`, payload),
@@ -114,7 +129,7 @@ export const api = {
   adminDashboard: () => request('GET', '/admin/dashboard'),
   adminPendingPartners: () => request('GET', '/admin/pending-partners'),
   adminApprovePartner: (userId) => request('PATCH', `/admin/partners/${userId}/approve`),
-  adminRejectPartner: (userId) => request('DELETE', `/admin/partners/${userId}/reject`),
+  adminRejectPartner: (userId, reason) => request('DELETE', `/admin/partners/${userId}/reject`, reason ? { reason } : undefined),
   adminDishes: () => request('GET', '/admin/dishes'),
   createDish: (payload) => request('POST', '/dishes', payload),
   updateDish: (id, payload) => request('PUT', `/dishes/${id}`, payload),
