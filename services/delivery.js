@@ -79,7 +79,7 @@ function addressSnapshot(input, source = 'confirmed') {
   check(isInsideTamilNadu(location.coordinates[1], location.coordinates[0]),
     'Delivery is currently available only within Tamil Nadu.');
   const required = ['street', 'city', 'postalCode'];
-  for (const key of [...required, 'houseNumber', 'floorNumber', 'village', 'taluk', 'district', 'state', 'area', 'districtState', 'landmark', 'deliveryInstructions']) {
+  for (const key of [...required, 'houseNumber', 'floorNumber', 'buildingName', 'premise', 'subpremise', 'village', 'taluk', 'district', 'state', 'country', 'placeId', 'plusCode', 'area', 'districtState', 'landmark', 'deliveryInstructions']) {
     const value = input[key] ?? '';
     check(typeof value === 'string' && value.length <= 180 && (!required.includes(key) || value.trim()),
       'Please check ' + key + '.');
@@ -93,7 +93,7 @@ function addressSnapshot(input, source = 'confirmed') {
     ? input.selectionMethod : 'map_pin';
   location.confirmedAt = new Date();
   [location.longitude, location.latitude] = location.coordinates;
-  const lines = ['houseNumber', 'floorNumber', 'street', 'village', 'taluk', 'district', 'area', 'landmark', 'city', 'state', 'districtState'];
+  const lines = ['houseNumber', 'floorNumber', 'buildingName', 'street', 'village', 'taluk', 'district', 'area', 'landmark', 'city', 'state', 'districtState'];
   const seen = new Set();
   const parts = lines.flatMap(key => location[key].split(',')).map(p => p.replace(/\b\d{6}\b/g, code =>
     code === location.postalCode ? '' : code).replace(/[\s-]+$/, '').trim()).filter(part => {

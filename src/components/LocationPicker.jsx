@@ -7,6 +7,7 @@ const EntranceMap = lazy(() => import('./EntranceMap'));
 const fields = {
   houseNumber: 'Door / House No. (optional)',
   floorNumber: 'Floor / Flat (optional)',
+  buildingName: 'Building / Apartment (optional)',
   street: 'Street / Road',
   village: 'Village / Area (optional)',
   city: 'Town / City',
@@ -17,7 +18,7 @@ const fields = {
   deliveryInstructions: 'Delivery Instructions (optional)',
 };
 
-const optionalFields = new Set(['houseNumber', 'floorNumber', 'village', 'district', 'state', 'landmark', 'deliveryInstructions']);
+const optionalFields = new Set(['houseNumber', 'floorNumber', 'buildingName', 'village', 'district', 'state', 'landmark', 'deliveryInstructions']);
 
 export default function LocationPicker({ value, onChange }) {
   const [mapOpen, setMapOpen] = useState(false);

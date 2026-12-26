@@ -71,6 +71,7 @@ async function googleMap(element, initial, select, label, centerPin, onPoiSelect
     mapTypeId: 'roadmap',
     streetViewControl: false,
     mapTypeControl: true,
+    mapTypeControlOptions: { mapTypeIds: ['roadmap', 'hybrid'] },
     zoomControl: true,
     fullscreenControl: true,
     clickableIcons: true,
@@ -106,6 +107,9 @@ async function googleMap(element, initial, select, label, centerPin, onPoiSelect
     if (c) select(c, 'map_drag');
   });
   return {
+    satellite(enabled) {
+      map.setMapTypeId(enabled ? 'hybrid' : 'roadmap');
+    },
     move(pt) {
       if (!pt) return;
       if (marker) marker.position = pt;
@@ -166,27 +170,81 @@ export function PinMap({ fix, accuracy, label = 'Your live location', onSelect, 
   </div>;
 }
 
-async function lookup(input, useOpen) {
+function extractGoogleComponents(components, formattedAddress, loc, extra = {}) {
+  const field = name => (components || []).find(c => (c.types || []).includes(name))?.longText ||
+    (components || []).find(c => (c.types || []).includes(name))?.long_name || '';
+  const sublocality = field('sublocality_level_1') || field('neighborhood') || field('sublocality');
+  const premise = field('premise');
+  const subpremise = field('subpremise');
+  const streetNum = field('street_number');
+  return {
+    coordinates: [loc.lng, loc.lat],
+    formattedAddress: formattedAddress || '',
+    premise,
+    subpremise,
+    buildingName: premise,
+    houseNumber: [subpremise, streetNum].filter(Boolean).join(', '),
+    street: field('route') || field('sublocality_level_2') || sublocality,
+    village: sublocality,
+    city: field('locality') || field('postal_town') || field('administrative_area_level_3'),
+    district: field('administrative_area_level_2') || field('administrative_area_level_3'),
+    state: field('administrative_area_level_1'),
+    postalCode: field('postal_code'),
+    country: field('country'),
+    placeId: extra.placeId || '',
+    plusCode: extra.plusCode || '',
+    locationType: extra.locationType || '',
+  };
+}
+
+async function lookup(input, useOpen, sessionToken) {
   if (useOpen) return (await api.lookup(input)).places;
   const maps = await loadGoogleMaps();
+  if (input.q && !/^\d{6}$/.test(input.q.trim())) {
+    try {
+      const { AutocompleteSuggestion } = await maps.importLibrary('places');
+      if (AutocompleteSuggestion?.fetchAutocompleteSuggestions) {
+        const { suggestions } = await AutocompleteSuggestion.fetchAutocompleteSuggestions({
+          input: input.q,
+          includedRegionCodes: ['in'],
+          locationBias: { west: 76.2, south: 8.0, east: 80.4, north: 13.65 },
+          ...(sessionToken ? { sessionToken } : {}),
+        });
+        const resolved = await Promise.all((suggestions || []).slice(0, 5).map(async (s) => {
+          const place = s.placePrediction?.toPlace?.();
+          if (!place) return null;
+          await place.fetchFields({ fields: ['displayName', 'formattedAddress', 'location', 'addressComponents', 'plusCode', 'id'] });
+          const loc = place.location?.toJSON?.();
+          if (!loc) return null;
+          return extractGoogleComponents(place.addressComponents, place.formattedAddress, loc, {
+            placeId: place.id || '',
+            plusCode: place.plusCode?.globalCode || place.plusCode?.compoundCode || '',
+            locationType: 'ROOFTOP',
+          });
+        }));
+        const valid = resolved.filter(Boolean);
+        if (valid.length) return valid;
+      }
+    } catch { /* fallback to Geocoder */ }
+  }
   const { Geocoder } = await maps.importLibrary('geocoding');
   const request = input.q ? { address: input.q, region: 'IN', componentRestrictions: { country: 'IN' } } : { location: input };
   const { results } = await new Geocoder().geocode(request);
   return results.slice(0, 5).map(result => {
-    const field = name => result.address_components.find(c => c.types.includes(name))?.long_name || '';
-    const { lat, lng } = result.geometry.location.toJSON();
-    const village = field('sublocality_level_1') || field('neighborhood') || field('sublocality');
-    return { coordinates: [lng, lat], formattedAddress: result.formatted_address,
-      street: field('route') || field('sublocality_level_2') || village, village,
-      city: field('locality') || field('postal_town') || field('administrative_area_level_3'),
-      district: field('administrative_area_level_3') || field('administrative_area_level_2'),
-      state: field('administrative_area_level_1'), postalCode: field('postal_code'), houseNumber: field('street_number') };
+    const loc = result.geometry.location.toJSON();
+    return extractGoogleComponents(result.address_components, result.formatted_address, loc, {
+      placeId: result.place_id || '',
+      plusCode: result.plus_code?.global_code || result.plus_code?.compound_code || '',
+      locationType: result.geometry?.location_type || '',
+    });
   });
 }
 
 export default function EntranceMap({ value, onConfirm, onClose, pickup = false }) {
   const dialog = useRef(null);
   const version = useRef(0);
+  const debounceTimer = useRef(null);
+  const sessionTokenRef = useRef(null);
   const [useOpen, setOpen] = useState(() => authFailed || !import.meta.env.VITE_GOOGLE_MAPS_API_KEY ||
     import.meta.env.VITE_MAP_PROVIDER === 'open');
   const [satellite, setSatellite] = useState(false);
@@ -207,7 +265,11 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
   useLayoutEffect(() => {
     const el = dialog.current;
     el.showModal();
-    return () => { version.current++; el.close(); };
+    return () => {
+      version.current++;
+      clearTimeout(debounceTimer.current);
+      el.close();
+    };
   }, []);
 
   const outside = !pickup && pin && (pin.lat < 8 || pin.lat > 13.6 || pin.lng < 76.1 || pin.lng > 80.4 ||
@@ -217,9 +279,14 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
     if (useOpen || authFailed) return lookup(input, true);
     let timer;
     try {
-      return await Promise.race([lookup(input, false), new Promise((_, reject) => {
+      if (input.q && !sessionTokenRef.current && window.google?.maps?.places?.AutocompleteSessionToken) {
+        sessionTokenRef.current = new window.google.maps.places.AutocompleteSessionToken();
+      }
+      const res = await Promise.race([lookup(input, false, sessionTokenRef.current), new Promise((_, reject) => {
         timer = setTimeout(() => reject(new Error('Address lookup timed out')), 7000);
       })]);
+      if (input.q) sessionTokenRef.current = null;
+      return res;
     }
     catch {
       setOpen(true);
@@ -230,6 +297,7 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
     const pt = entrance(input);
     if (!pt) return setMessage('Invalid point. Select a different entrance.');
     const id = ++version.current;
+    clearTimeout(debounceTimer.current);
     setMatches([]);
     setFinding(false);
     setPin(pt);
@@ -241,25 +309,39 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
     setSearching(false);
     setMethod(how);
     setPlace(match || null);
-    setMessage(how === 'gps' ? 'GPS accuracy ±' + Math.ceil(input.accuracy) + ' m. Check the entrance.' :
-      'Check the pin is on the correct entrance before confirming.');
+    setMessage(
+      how === 'gps'
+        ? input.accuracy > 100
+          ? `GPS accuracy ±${Math.ceil(input.accuracy)} m (low accuracy). Move the map under the pin to adjust.`
+          : `GPS accuracy ±${Math.ceil(input.accuracy)} m. Check the entrance.`
+        : 'Check the pin is on the correct entrance before confirming.'
+    );
     // A reverse lookup may suggest address text, but never moves a pin or overrides a newer selection.
     if (pickup) return;
     setResolving(true);
-    places(pt).then(list => {
+    const runReverse = () => places(pt).then(list => {
       if (id !== version.current) return;
       const nearby = list.filter(p => entrance(p) && meters(pt, entrance(p)) < 1000);
       const best = nearby[0] || match;
       if (!best) throw new Error('No nearby result');
       const details = { ...best };
-      for (const key of ['city','state','district','postalCode','village','taluk']) {
+      for (const key of ['city', 'state', 'district', 'postalCode', 'village', 'taluk', 'buildingName']) {
         if (!details[key]) details[key] = nearby.find(p => p[key])?.[key] || match?.[key] || '';
       }
       if (meters(pt, entrance(best)) > 35) details.houseNumber = '';
       setPlace(details);
+      if (details.locationType && details.locationType !== 'ROOFTOP' && !details.houseNumber) {
+        setMessage('Approximate street address found. Add door/building details in the form below.');
+      }
     }).catch(() => {
       if (id === version.current) setMessage('Pin selected. Check the street, city and PIN code in the address form.');
     }).finally(() => { if (id === version.current) setResolving(false); });
+
+    if (how === 'map_drag') {
+      debounceTimer.current = setTimeout(runReverse, 280);
+    } else {
+      runReverse();
+    }
   }
   function locate() {
     if (!window.isSecureContext || !navigator.geolocation) return setMessage('GPS needs HTTPS or localhost. Tap the entrance on the map.');
@@ -305,7 +387,7 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
     const previous = entrance(value);
     const moved = previous && meters(pin, previous) > 35;
     if (!pickup) {
-      for (const key of ['street','village','city','district','state','taluk','postalCode','houseNumber']) {
+      for (const key of ['street','village','city','district','state','taluk','postalCode','houseNumber','buildingName','premise','subpremise','country','placeId','plusCode']) {
         const text = key === 'village' ? place?.village || place?.area : place?.[key];
         details[key] = String(text || (!moved && value[key]) || '').trim();
       }
@@ -339,9 +421,9 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
         <div className="center-pin-overlay pickup-dot" aria-hidden="true">
           <svg viewBox="0 0 32 44" width="34" height="46"><path fill="#d93025" d="M16 44C13 33 1 27 1 16a15 15 0 1 1 30 0c0 11-12 17-15 28Z"/><circle fill="#fff" cx="16" cy="16" r="6"/></svg>
         </div>
-        {useOpen && <button className="entrance-layer" type="button" onClick={() => setSatellite(x => !x)}>
-          {satellite ? 'Street map' : 'Satellite'}
-        </button>}
+        <button className="entrance-layer" type="button" onClick={() => setSatellite(x => !x)}>
+          {satellite ? 'Roadmap' : 'Hybrid'}
+        </button>
         {selectedPoi && (
           <div className="poi-details-card" role="region" aria-label="Selected place details">
             <div className="entrance-row">

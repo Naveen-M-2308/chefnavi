@@ -39,7 +39,9 @@ function GoogleRouteMap({
       mapId: import.meta.env.VITE_GOOGLE_MAP_ID || 'DEMO_MAP_ID',
       mapTypeId: 'roadmap',
       center, zoom: 15, disableDefaultUI: false, clickableIcons: true, zoomControl: true,
-      mapTypeControl: true, fullscreenControl: true, streetViewControl: false,
+      mapTypeControl: true,
+      mapTypeControlOptions: { mapTypeIds: ['roadmap', 'hybrid'] },
+      fullscreenControl: true, streetViewControl: false,
       gestureHandling: compact ? 'cooperative' : 'greedy',
       maxZoom: 20,
     });
