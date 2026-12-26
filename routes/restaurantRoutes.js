@@ -14,7 +14,7 @@ const { handler, check, changeKitchen } = require('../services/delivery');
 const { changed } = require('../services/realtime');
 const { point } = require('../models/GeoPoint');
 const { normalizeIndianPhone, validateTamilNaduPinCode, isWithinTamilNadu } = require('../services/restaurantValidation');
-const { MAX_IMAGE_BYTES, detectImageType, parseMultipartSingleImage, uploadImageBuffer, destroyImageAsset } = require('../services/imageUpload');
+const { MAX_IMAGE_BYTES, detectImageType, uploadSingleImageMiddleware, uploadImageBuffer, destroyImageAsset } = require('../services/imageUpload');
 
 const menuFields = ['name', 'description', 'category', 'price', 'originalPrice', 'prepTime',
   'calories', 'isVeg', 'isSpicy', 'image', 'imagePublicId', 'tags', 'inStock'];
@@ -228,20 +228,22 @@ router.put('/me/resubmit', async (req, res) => {
   }
 });
 
-router.post('/me/upload', authLimiter, express.raw({ type: 'multipart/form-data', limit: '6mb' }), async (req, res) => {
+router.post('/me/upload', authLimiter, uploadSingleImageMiddleware, async (req, res) => {
   try {
-    const parsed = parseMultipartSingleImage(req.body, req.headers['content-type']);
-    if (!parsed) return res.status(400).json({ message: 'Attach an image file in the "image" field.' });
-    if (parsed.file.data.length > MAX_IMAGE_BYTES) {
+    if (!req.file || !Buffer.isBuffer(req.file.buffer) || req.file.buffer.length === 0) {
+      return res.status(400).json({ message: 'Attach an image file in the "image" field.' });
+    }
+    if (req.file.buffer.length > MAX_IMAGE_BYTES) {
       return res.status(413).json({ message: 'Image must be 5 MB or smaller.' });
     }
-    const detected = detectImageType(parsed.file.data);
+    const detected = detectImageType(req.file.buffer);
     if (!detected) {
       return res.status(400).json({ message: 'Unsupported or invalid image format. Upload JPEG, PNG, or WebP.' });
     }
-    const assetType = ['logo', 'cover', 'dish'].includes(parsed.assetType) ? parsed.assetType : 'dish';
+    const rawType = String(req.body?.assetType || 'dish').trim();
+    const assetType = ['logo', 'cover', 'dish'].includes(rawType) ? rawType : 'dish';
     const folder = `chefnavi/restaurants/${req.user.restaurantId}/${assetType}`;
-    const uploaded = await uploadImageBuffer(parsed.file.data, detected.mime, folder);
+    const uploaded = await uploadImageBuffer(req.file.buffer, detected.mime, folder);
     res.status(201).json(uploaded);
   } catch (err) {
     res.status(err.status || 500).json({ message: err.message || 'Image upload failed.' });

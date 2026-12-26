@@ -143,6 +143,18 @@ test('Phase 29.1 restaurant onboarding: phone uniqueness, PIN code, rejection wo
     });
     assert.equal(badUp.status, 400);
 
+    // Oversized (> 5 MB) rejected (413)
+    const bigMp = makeMultipart(Buffer.concat([pngMagic, Buffer.alloc(5 * 1024 * 1024 + 100)]), 'logo');
+    const bigUp = await fetch(`${base}/api/restaurants/me/upload`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ownerToken}`,
+        'Content-Type': `multipart/form-data; boundary=${bigMp.boundary}`,
+      },
+      body: bigMp.body,
+    });
+    assert.equal(bigUp.status, 413);
+
     const okMp = makeMultipart(pngMagic, 'dish');
     const okUp = await fetch(`${base}/api/restaurants/me/upload`, {
       method: 'POST',
@@ -155,6 +167,18 @@ test('Phase 29.1 restaurant onboarding: phone uniqueness, PIN code, rejection wo
     assert.equal(okUp.status, 201);
     const upJson = await okUp.json();
     assert.ok(upJson.url.startsWith('https://res.cloudinary.com/'));
+
+    // Unconfigured permanent storage returns 503
+    delete process.env.CLOUDINARY_CLOUD_NAME;
+    const uncfgUp = await fetch(`${base}/api/restaurants/me/upload`, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ownerToken}`,
+        'Content-Type': `multipart/form-data; boundary=${okMp.boundary}`,
+      },
+      body: okMp.body,
+    });
+    assert.equal(uncfgUp.status, 503);
 
     // Cross-restaurant image delete rejected (403)
     await api(ownerToken, 'DELETE', '/restaurants/me/upload', { publicId: 'chefnavi/restaurants/other-id/dish/x' }, 403);

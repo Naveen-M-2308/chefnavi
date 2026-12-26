@@ -369,6 +369,18 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
                 />
               </label>
               {profile.logoUrl && <img src={profile.logoUrl} alt="Logo preview" style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 8 }} />}
+              {profile.logoPublicId && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={async () => {
+                    await api.restaurantDeleteImage(profile.logoPublicId).catch(() => {});
+                    setProfile((p) => ({ ...p, logoUrl: '', logoPublicId: '' }));
+                  }}
+                >
+                  Remove Logo
+                </button>
+              )}
               <label className="btn btn-ghost btn-sm" style={{ cursor: 'pointer' }}>
                 {uploadState.cover?.uploading ? `Uploading Cover ${uploadState.cover.progress}%` : 'Upload Cover (max 5MB)'}
                 <input
@@ -381,6 +393,18 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
                 />
               </label>
               {(profile.coverImage || profile.image) && <img src={profile.coverImage || profile.image} alt="Cover preview" style={{ width: 72, height: 48, objectFit: 'cover', borderRadius: 8 }} />}
+              {profile.coverPublicId && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={async () => {
+                    await api.restaurantDeleteImage(profile.coverPublicId).catch(() => {});
+                    setProfile((p) => ({ ...p, coverImage: '', coverPublicId: '' }));
+                  }}
+                >
+                  Remove Cover
+                </button>
+              )}
             </div>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <input type="checkbox" checked={profile.isOpen} onChange={(e) => setProfile({ ...profile, isOpen: e.target.checked })} />

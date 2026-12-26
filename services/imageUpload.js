@@ -1,6 +1,8 @@
 const crypto = require('node:crypto');
+const multer = require('multer');
 
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB
+const ALLOWED_MIMES = new Set(['image/jpeg', 'image/png', 'image/webp']);
 
 function detectImageType(buf) {
   if (!Buffer.isBuffer(buf) || buf.length < 12) return null;
@@ -16,33 +18,29 @@ function detectImageType(buf) {
   return null;
 }
 
-function parseMultipartSingleImage(bodyBuf, contentType) {
-  if (!Buffer.isBuffer(bodyBuf) || !contentType) return null;
-  const match = String(contentType).match(/boundary=(?:"([^"]+)"|([^;\s]+))/i);
-  if (!match) return null;
-  const boundary = match[1] || match[2];
-  const delim = Buffer.from(`--${boundary}`);
-  const parts = [];
-  let start = bodyBuf.indexOf(delim);
-  while (start !== -1) {
-    const next = bodyBuf.indexOf(delim, start + delim.length);
-    if (next === -1) break;
-    let slice = bodyBuf.subarray(start + delim.length, next);
-    if (slice.subarray(0, 2).equals(Buffer.from('\r\n'))) slice = slice.subarray(2);
-    if (slice.subarray(slice.length - 2).equals(Buffer.from('\r\n'))) slice = slice.subarray(0, slice.length - 2);
-    const headerEnd = slice.indexOf(Buffer.from('\r\n\r\n'));
-    if (headerEnd !== -1) {
-      const headers = slice.subarray(0, headerEnd).toString('utf8');
-      const data = slice.subarray(headerEnd + 4);
-      const nameMatch = headers.match(/name="([^"]+)"/i);
-      const fileMatch = headers.match(/filename="([^"]*)"/i);
-      parts.push({ name: nameMatch?.[1] || '', filename: fileMatch?.[1] || '', data });
+const multerUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_IMAGE_BYTES, files: 1 },
+  fileFilter: (_req, file, cb) => {
+    if (!ALLOWED_MIMES.has(file.mimetype)) {
+      const err = new Error('Unsupported or invalid image format. Upload JPEG, PNG, or WebP.');
+      err.status = 400;
+      return cb(err);
     }
-    start = next;
-  }
-  const filePart = parts.find((p) => p.name === 'image' && p.data.length > 0);
-  const assetType = (parts.find((p) => p.name === 'assetType')?.data.toString('utf8') || 'dish').trim();
-  return filePart ? { file: filePart, assetType } : null;
+    cb(null, true);
+  },
+});
+
+function uploadSingleImageMiddleware(req, res, next) {
+  multerUpload.single('image')(req, res, (err) => {
+    if (err) {
+      if (err instanceof multer.MulterError && err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(413).json({ message: 'Image must be 5 MB or smaller.' });
+      }
+      return res.status(err.status || 400).json({ message: err.message || 'Invalid image upload.' });
+    }
+    next();
+  });
 }
 
 function cloudinaryConfig() {
@@ -63,7 +61,7 @@ function signCloudinary(params, apiSecret) {
 async function uploadImageBuffer(buffer, mime, folder) {
   const cfg = cloudinaryConfig();
   if (!cfg) {
-    const err = new Error('Image upload storage is not configured. Add CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, and CLOUDINARY_API_SECRET.');
+    const err = new Error('Permanent image storage is not configured.');
     err.status = 503;
     throw err;
   }
@@ -109,7 +107,7 @@ async function destroyImageAsset(publicId) {
 module.exports = {
   MAX_IMAGE_BYTES,
   detectImageType,
-  parseMultipartSingleImage,
+  uploadSingleImageMiddleware,
   uploadImageBuffer,
   destroyImageAsset,
 };
