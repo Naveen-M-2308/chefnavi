@@ -177,4 +177,94 @@ test('Checkout, permissions, sessions and signed gateway notifications', async t
     assert.equal(createdRider.item.earnings || 0, 0);
     assert.equal(createdRider.item.completedDeliveries || 0, 0);
   });
+  await t.test('admin MFA enforces OTP email delivery, rejects invalid/expired/reused OTP, and blocks failed sends', async () => {
+    const nodemailer = require('nodemailer');
+    const OTPVerification = require('../models/OTPVerification');
+    const User = require('../models/User');
+    const prevEnv = {
+      ADMIN_MFA_REQUIRED: process.env.ADMIN_MFA_REQUIRED,
+      SMTP_HOST: process.env.SMTP_HOST,
+      SMTP_PORT: process.env.SMTP_PORT,
+      SMTP_USER: process.env.SMTP_USER,
+      SMTP_PASS: process.env.SMTP_PASS,
+    };
+    const mfaEmail = 'mfa-admin-' + Date.now() + '@chefnavi.test';
+    const mfaPass = 'MfaAdmin#Pass2026';
+    const bcrypt = require('bcryptjs');
+    const mfaUser = await User.create({
+      name: 'MFA Admin',
+      email: mfaEmail,
+      passwordHash: await bcrypt.hash(mfaPass, 10),
+      role: 'admin',
+      isActive: true,
+    });
+    let sentCode = null;
+    let shouldFail = true;
+    let capturedOpts = null;
+    const mockMailer = t.mock.method(nodemailer, 'createTransport', (opts) => {
+      capturedOpts = opts;
+      return {
+        sendMail: async (mail) => {
+          if (shouldFail) throw Object.assign(new Error('Invalid login'), { code: 'EAUTH', responseCode: 535 });
+          const match = String(mail.text || '').match(/\b(\d{6})\b/);
+          sentCode = match ? match[1] : null;
+          return { accepted: [mail.to] };
+        },
+      };
+    });
+    try {
+      process.env.ADMIN_MFA_REQUIRED = 'true';
+      process.env.SMTP_HOST = ' smtp.gmail.com ';
+      process.env.SMTP_PORT = '465';
+      process.env.SMTP_USER = 'sender@chefnavi.test';
+      process.env.SMTP_PASS = 'abcdefghijklmnop';
+
+      // 1. Incorrect credentials rejected
+      await api(null, 'POST', '/auth/login', { email: mfaEmail, password: 'WrongPassword!', portal: 'admin' }, 401);
+      // 2. Failed email delivery returns 503 and does not grant admin session
+      const failedRes = await api(null, 'POST', '/auth/login', { email: mfaEmail, password: mfaPass, portal: 'admin' }, 503);
+      assert.equal(failedRes.message, 'Could not send the administrator code.');
+      assert.equal(await OTPVerification.countDocuments({ role: 'admin', email: mfaEmail }), 0);
+      assert.equal(capturedOpts.host, 'smtp.gmail.com');
+      assert.equal(capturedOpts.port, 465);
+      assert.equal(capturedOpts.secure, true);
+      assert.equal(capturedOpts.requireTLS, false);
+      assert.ok(capturedOpts.connectionTimeout > 0);
+
+      // 3. Successful email delivery returns 202 and requires OTP
+      shouldFail = false;
+      const initRes = await api(null, 'POST', '/auth/login', { email: mfaEmail, password: mfaPass, portal: 'admin' }, 202);
+      assert.equal(initRes.adminCodeRequired, true);
+      assert.ok(/^\d{6}$/.test(sentCode || ''));
+
+      // 4. Invalid OTP rejected
+      await api(null, 'POST', '/auth/login', { email: mfaEmail, password: mfaPass, portal: 'admin', adminCode: '000000' }, 401);
+
+      // 5. Valid OTP grants admin session and allows /api/admin/dashboard
+      const okRes = await api(null, 'POST', '/auth/login', { email: mfaEmail, password: mfaPass, portal: 'admin', adminCode: sentCode }, 200);
+      assert.ok(okRes.token);
+      assert.equal(okRes.user.role, 'admin');
+      await api(okRes.token, 'GET', '/admin/dashboard', undefined, 200);
+
+      // 6. Reused OTP rejected
+      await api(null, 'POST', '/auth/login', { email: mfaEmail, password: mfaPass, portal: 'admin', adminCode: sentCode }, 401);
+
+      // 7. Expired OTP rejected
+      await api(null, 'POST', '/auth/login', { email: mfaEmail, password: mfaPass, portal: 'admin' }, 202);
+      await OTPVerification.updateOne({ role: 'admin', email: mfaEmail, verified: false }, { $set: { expiresAt: new Date(Date.now() - 1000) } });
+      await api(null, 'POST', '/auth/login', { email: mfaEmail, password: mfaPass, portal: 'admin', adminCode: sentCode }, 401);
+
+      // 8. Unauthorized user rejected from admin API
+      await api(null, 'GET', '/admin/dashboard', undefined, 401);
+      await api(customer, 'GET', '/admin/dashboard', undefined, 403);
+    } finally {
+      mockMailer.mock.restore();
+      for (const [k, v] of Object.entries(prevEnv)) {
+        if (v === undefined) delete process.env[k];
+        else process.env[k] = v;
+      }
+      await OTPVerification.deleteMany({ role: 'admin', email: mfaEmail });
+      await User.deleteOne({ _id: mfaUser._id });
+    }
+  });
 });
