@@ -87,7 +87,7 @@ test('Responsive rider site, GPS, routes, reconnection and handoff', { timeout: 
     await tracking.locator('#checkout-form select').last().selectOption('COD');
     const place = tracking.getByRole('button', { name: /Place Order/ });
     assert.ok(await place.isDisabled());
-    await tracking.getByRole('button', { name: 'Select on Map' }).tap();
+    await tracking.getByRole('button', { name: 'Pin Delivery Location' }).tap();
     const confirm = tracking.getByRole('button', { name: 'Confirm Delivery Location' });
     assert.ok(await confirm.isDisabled());
     await tracking.getByRole('button', { name: 'Use my GPS' }).tap();

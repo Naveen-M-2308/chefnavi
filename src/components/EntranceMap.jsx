@@ -14,7 +14,7 @@ export function entrance(value) {
   return isPoint(pt) ? { lat: pt.lat, lng: pt.lng } : null;
 }
 
-async function leafletMap(element, initial, select, label) {
+async function leafletMap(element, initial, select, label, centerPin) {
   const [L] = await Promise.all([import('leaflet'), import('leaflet/dist/leaflet.css')]);
   if (!element.isConnected) return;
   const map = L.map(element, { scrollWheelZoom: !!select, zoomControl: !!select, attributionControl: true })
@@ -27,7 +27,12 @@ async function leafletMap(element, initial, select, label) {
     html: '<svg viewBox="0 0 32 44" aria-hidden="true"><path fill="#d93025" d="M16 44C13 33 1 27 1 16a15 15 0 1 1 30 0c0 11-12 17-15 28Z"/><circle fill="#fff" cx="16" cy="16" r="6"/></svg>'
   } : { className: 'rider-dot', iconSize: [20, 20] });
   let marker, ring;
-  if (select) map.on('click', ({ latlng }) => select(latlng, 'map_click'));
+  if (select) {
+    map.on('click', ({ latlng }) => select(latlng, 'map_click'));
+    if (centerPin) {
+      map.on('dragend', () => select(map.getCenter(), 'map_drag'));
+    }
+  }
   const resize = new ResizeObserver(() => map.invalidateSize());
   resize.observe(element);
   return {
@@ -37,19 +42,24 @@ async function leafletMap(element, initial, select, label) {
     },
     move(pt, accuracy) {
       if (!pt) return;
-      if (!marker) {
-        marker = L.marker(pt, { draggable: !!select, icon, title: label }).addTo(map);
-        if (select) marker.on('dragend', () => select(marker.getLatLng(), 'map_drag'));
-      } else marker.setLatLng(pt);
+      if (!centerPin) {
+        if (!marker) {
+          marker = L.marker(pt, { draggable: !!select, icon, title: label }).addTo(map);
+          if (select) marker.on('dragend', () => select(marker.getLatLng(), 'map_drag'));
+        } else marker.setLatLng(pt);
+      }
       if (ring) ring.remove();
       if (accuracy > 0) ring = L.circle(pt, { radius: accuracy, color: '#1688ec', weight: 1 }).addTo(map);
-      map.setView(pt, Math.max(map.getZoom(), 18), { animate: false });
+      const cur = map.getCenter();
+      if (meters({ lat: cur.lat, lng: cur.lng }, pt) > 1.5 || map.getZoom() < 18) {
+        map.setView(pt, Math.max(map.getZoom(), 18), { animate: false });
+      }
     },
     dispose() { resize.disconnect(); map.remove(); },
   };
 }
 
-async function googleMap(element, initial, select, label) {
+async function googleMap(element, initial, select, label, centerPin) {
   const maps = await loadGoogleMaps();
   const [{ Map }, { AdvancedMarkerElement }] = await Promise.all([maps.importLibrary('maps'), maps.importLibrary('marker')]);
   if (!element.isConnected) return;
@@ -57,21 +67,28 @@ async function googleMap(element, initial, select, label) {
   const map = new Map(element, { center: initial || startView, zoom: initial ? 18 : 12,
     mapId: import.meta.env.VITE_GOOGLE_MAP_ID || 'DEMO_MAP_ID', streetViewControl: false,
     mapTypeControl: !!select, fullscreenControl: false, clickableIcons: false });
-  const marker = new AdvancedMarkerElement({ map, title: label, gmpDraggable: !!select });
+  const marker = centerPin ? null : new AdvancedMarkerElement({ map, title: label, gmpDraggable: !!select });
   const click = select && map.addListener('click', e => select(e.latLng.toJSON(), 'map_click'));
-  const drag = select && marker.addListener('dragend', e => select(e.latLng?.toJSON() || marker.position?.toJSON?.() || marker.position, 'map_drag'));
+  const drag = marker && select && marker.addListener('dragend', e => select(e.latLng?.toJSON() || marker.position?.toJSON?.() || marker.position, 'map_drag'));
+  const centerDrag = centerPin && select && map.addListener('dragend', () => {
+    const c = map.getCenter()?.toJSON();
+    if (c) select(c, 'map_drag');
+  });
   return {
     move(pt) {
       if (!pt) return;
-      marker.position = pt;
-      map.setCenter(pt);
-      if (map.getZoom() < 18) map.setZoom(18);
+      if (marker) marker.position = pt;
+      const c = map.getCenter()?.toJSON();
+      if (!c || meters(c, pt) > 1.5 || map.getZoom() < 18) {
+        map.setCenter(pt);
+        if (map.getZoom() < 18) map.setZoom(18);
+      }
     },
-    dispose() { click?.remove(); drag?.remove(); marker.map = null; map.unbindAll(); },
+    dispose() { click?.remove(); drag?.remove(); centerDrag?.remove(); if (marker) marker.map = null; map.unbindAll(); },
   };
 }
 
-export function PinMap({ fix, accuracy, label = 'Your live location', onSelect, useOpen = openMaps, satellite = false, onFallback }) {
+export function PinMap({ fix, accuracy, label = 'Your live location', onSelect, useOpen = openMaps, satellite = false, onFallback, centerPin = false }) {
   const element = useRef(null);
   const latest = useRef();
   const [controller, setController] = useState(null);
@@ -94,7 +111,7 @@ export function PinMap({ fix, accuracy, label = 'Your live location', onSelect, 
     const init = useLeaflet ? leafletMap : googleMap;
     // Delay initialization past the development StrictMode effect cleanup.
     Promise.resolve().then(() => active && init(element.current, pt,
-      interactive ? (...args) => latest.current(...args) : undefined, label)).then(map => {
+      interactive ? (...args) => latest.current(...args) : undefined, label, centerPin)).then(map => {
       if (!map) return;
       if (!active) return map.dispose();
       instance = map;
@@ -150,7 +167,7 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
   const [method, setMethod] = useState(value.selectionMethod || 'map_pin');
   const [place, setPlace] = useState(null);
   const [finding, setFinding] = useState(false);
-  const [message, setMessage] = useState('Search or use GPS, then tap the entrance or drag the pin.');
+  const [message, setMessage] = useState('Move the map under the pin, search, or use GPS.');
   useLayoutEffect(() => {
     const el = dialog.current;
     el.showModal();
@@ -268,7 +285,7 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
       onClick={e => e.stopPropagation()} onSubmit={e => e.stopPropagation()}>
       <div className="entrance-top">
         <div className="entrance-row">
-          <strong>{pickup ? 'Pickup entrance' : 'Delivery entrance'}</strong>
+          <strong>{pickup ? 'Pin Pickup Location' : 'Pin Delivery Location'}</strong>
           <button type="button" className="close-btn" aria-label="Close map" onClick={onClose}><MdClose /></button>
         </div>
         <form role="search" className="entrance-search" onSubmit={search}>
@@ -281,7 +298,10 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
       </div>
       <div className="entrance-canvas">
         <PinMap fix={pin} accuracy={accuracy} satellite={satellite} label="Entrance map" onSelect={select}
-          useOpen={useOpen} onFallback={() => setOpen(true)} />
+          useOpen={useOpen} centerPin onFallback={() => setOpen(true)} />
+        <div className="center-pin-overlay pickup-dot" aria-hidden="true">
+          <svg viewBox="0 0 32 44" width="34" height="46"><path fill="#d93025" d="M16 44C13 33 1 27 1 16a15 15 0 1 1 30 0c0 11-12 17-15 28Z"/><circle fill="#fff" cx="16" cy="16" r="6"/></svg>
+        </div>
         {useOpen && <button className="entrance-layer" type="button" onClick={() => setSatellite(x => !x)}>
           {satellite ? 'Street map' : 'Satellite'}
         </button>}

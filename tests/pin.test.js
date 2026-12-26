@@ -43,7 +43,7 @@ test('Address picker switches to open maps, auto-fills the final pin and saves t
   await page.locator('.dish-card .btn-primary').first().tap();
   await tap('Cart');
   await tap(/Proceed to Checkout/);
-  await tap('Select on Map');
+  await tap('Pin Delivery Location');
   await page.locator('.entrance-dialog .leaflet-container').waitFor();
   assert.ok(googleRequested);
   const search = async q => { await page.getByLabel('Search address').fill(q); await tap('Search map'); };

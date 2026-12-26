@@ -7,6 +7,7 @@
 .entrance-layer { position:absolute; z-index:401; right:12px; top:12px; background:white; color:#18324b; border:0; padding:10px 15px; border-radius:20px; box-shadow:0 2px 7px #0002; cursor:pointer; }
 .entrance-dialog .entrance-canvas { position:relative; flex:1; display:flex; min-height:170px; }
 .entrance-dialog .entrance-canvas .delivery-pin-map { height:100%; }
+.center-pin-overlay { position:absolute; left:50%; top:50%; width:34px; height:46px; transform:translate(-50%,-100%); z-index:402; pointer-events:none; filter:drop-shadow(0 3px 4px rgba(0,0,0,0.45)); }
 .address-fields { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
 .address-fields label { min-width:0; font-size:12px; }
 .delivery-pin-map { height:230px; width:100%; border-radius:16px; isolation:isolate; z-index:0; }

@@ -28,7 +28,7 @@ export default function LocationPicker({ value, onChange }) {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
         <strong>Delivery Address</strong>
         <button type="button" className="btn btn-ghost btn-sm" onClick={() => setMapOpen(true)}>
-          Select on Map
+          Pin Delivery Location
         </button>
       </div>
 
@@ -79,7 +79,7 @@ export function ConfirmAddress({ order, done }) {
   const [value, setValue] = useState({ city: order.customerInfo?.city });
   const [open, setOpen] = useState(false);
   const [error, setError] = useState('');
-  if (!open) return <button type="button" className="btn btn-primary" onClick={() => setOpen(true)}>Select on Map</button>;
+  if (!open) return <button type="button" className="btn btn-primary" onClick={() => setOpen(true)}>Pin Delivery Location</button>;
   return (
     <form
       onSubmit={async (e) => {
