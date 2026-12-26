@@ -1,13 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
-import L from 'leaflet';
-import 'leaflet-rotate';
-import 'leaflet/dist/leaflet.css';
-import * as maplibregl from 'maplibre-gl';
-import 'maplibre-gl/dist/maplibre-gl.css';
-import { buildUrbanRasterStyle, tileUrl, vectorStyleUrl } from '../navigation/openRouting';
+import { buildUrbanRasterStyle, ensureUrbanPoiLayers, tileUrl, vectorStyleUrl } from '../navigation/openRouting';
 import { coordinates, durationLabel } from '../navigation/routeProgress';
 
-function leafletMarker(point, type, title, text) {
+function leafletMarker(L, point, type, title, text) {
   const content = document.createElement('div');
   content.className = 'cn-marker cn-marker-' + type;
   content.textContent = text || '';
@@ -23,29 +18,40 @@ function LeafletRouteMap({
 }) {
   const { end, route, routes, setChosen } = directions;
   const element = useRef(null);
-  const [map, setMap] = useState(null);
+  const [mapState, setMapState] = useState(null);
   const [tileError, setTileError] = useState(false);
   const rider = useRef(null);
   const start = coordinates(origin);
   const moving = view === 'navigate';
+  const map = mapState?.map;
+  const L = mapState?.L;
 
   useEffect(() => {
-    const instance = L.map(element.current, {
-      rotate: !compact, rotateControl: false, touchRotate: false,
-      zoomControl: false, scrollWheelZoom: !compact, attributionControl: false,
-      zoomAnimation: false, maxZoom: 19,
+    let disposed = false;
+    let instance;
+    let observer;
+    Promise.all([import('leaflet'), import('leaflet-rotate'), import('leaflet/dist/leaflet.css')]).then(([mod]) => {
+      if (disposed || !element.current?.isConnected) return;
+      const leaflet = mod.default || mod;
+      instance = leaflet.map(element.current, {
+        rotate: !compact, rotateControl: false, touchRotate: false,
+        zoomControl: false, scrollWheelZoom: !compact, attributionControl: false,
+        zoomAnimation: false, maxZoom: 19,
+      });
+      leaflet.control.attribution({ prefix: false }).addTo(instance);
+      leaflet.tileLayer(tileUrl, {
+        maxZoom: 19,
+        attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · <a href="https://www.openstreetmap.org/fixthemap">Fix map</a>',
+      }).on('tileerror', () => setTileError(true)).on('tileload', () => setTileError(false)).addTo(instance);
+      observer = new ResizeObserver(() => instance.invalidateSize({ animate: false, pan: true }));
+      observer.observe(element.current);
+      setMapState({ map: instance, L: leaflet });
     });
-    L.control.attribution({ prefix: false }).addTo(instance);
-    L.tileLayer(tileUrl, {
-      maxZoom: 19,
-      attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors · <a href="https://www.openstreetmap.org/fixthemap">Fix map</a>',
-    }).on('tileerror', () => setTileError(true)).on('tileload', () => setTileError(false)).addTo(instance);
-    const observer = new ResizeObserver(() => instance.invalidateSize({ animate: false, pan: true }));
-    observer.observe(element.current);
-    setMap(instance);
     return () => {
-      observer.disconnect();
-      instance.remove();
+      disposed = true;
+      observer?.disconnect();
+      instance?.remove();
+      setMapState(null);
     };
   }, [compact]);
 
@@ -71,28 +77,28 @@ function LeafletRouteMap({
   }, [map, pickPin]);
 
   useEffect(() => {
-    if (!map || !start) return;
-    rider.current = leafletMarker(start, 'rider', originLabel).addTo(map);
+    if (!map || !L || !start) return;
+    rider.current = leafletMarker(L, start, 'rider', originLabel).addTo(map);
     return () => {
       rider.current?.remove();
       rider.current = null;
     };
-  }, [map, Boolean(start), originLabel]);
+  }, [map, L, Boolean(start), originLabel]);
 
   useEffect(() => {
     if (rider.current && start) rider.current.setLatLng(start);
   }, [start?.lat, start?.lng]);
 
   useEffect(() => {
-    if (!map || !end) return;
-    const pin = leafletMarker(end, 'destination', destinationLabel).addTo(map);
+    if (!map || !L || !end) return;
+    const pin = leafletMarker(L, end, 'destination', destinationLabel).addTo(map);
     return () => { pin.remove(); };
-  }, [map, end?.lat, end?.lng, destinationLabel]);
+  }, [map, L, end?.lat, end?.lng, destinationLabel]);
 
   useEffect(() => {
-    if (!map || !route || view === 'place') return;
+    if (!map || !L || !route || view === 'place') return;
     const group = L.layerGroup().addTo(map);
-    route.stops.forEach(stop => leafletMarker(stop, 'stop', 'Stop').addTo(group));
+    route.stops.forEach(stop => leafletMarker(L, stop, 'stop', 'Stop').addTo(group));
     const paths = routes.map((path, index) => ({ path, index })).sort((a, b) => Number(a.path === route) - Number(b.path === route));
     paths.forEach(({ path, index }) => {
       const active = path === route;
@@ -106,18 +112,18 @@ function LeafletRouteMap({
         const text = active ? durationLabel(path.duration) : !diff ? 'Similar ETA' :
           Math.abs(diff) + ' min ' + (diff > 0 ? 'slower' : 'faster');
         const point = path.path[Math.floor(path.path.length * (active ? 0.52 : index % 2 ? 0.32 : 0.72))];
-        leafletMarker(point, active ? 'time' : 'alternative', text, text).addTo(group);
+        leafletMarker(L, point, active ? 'time' : 'alternative', text, text).addTo(group);
       }
     });
     return () => { group.remove(); };
-  }, [map, route, view, compact, setChosen]);
+  }, [map, L, route, view, compact, setChosen]);
 
   useEffect(() => {
     if (map && zoom) map.setZoom(map.getZoom() + zoom.delta);
   }, [map, zoom]);
 
   useEffect(() => {
-    if (!map || camera === 'free') return;
+    if (!map || !L || camera === 'free') return;
     map.invalidateSize({ animate: false, pan: true });
     if (!compact) map.setBearing(camera === 'follow' && moving && !northUp && Number.isFinite(origin?.heading) ? -origin.heading : 0);
     if (camera === 'follow' && start) {
@@ -134,7 +140,7 @@ function LeafletRouteMap({
     } else if (start || end) {
       map.setView(end || start, 15, { animate: false });
     }
-  }, [map, camera, view, compact, route, Boolean(start), end?.lat, end?.lng, zoomLevel, northUp, camera === 'follow' && origin?.heading,
+  }, [map, L, camera, view, compact, route, Boolean(start), end?.lat, end?.lng, zoomLevel, northUp, camera === 'follow' && origin?.heading,
     camera === 'follow' && start?.lat, camera === 'follow' && start?.lng]);
 
   useEffect(() => {
@@ -149,7 +155,7 @@ function LeafletRouteMap({
   );
 }
 
-function glBadgeMarker(map, point, type, title, text, onClick) {
+function glBadgeMarker(maplibregl, map, point, type, title, text, onClick) {
   const el = document.createElement('div');
   el.className = 'cn-marker cn-marker-' + type;
   el.title = title || '';
@@ -169,75 +175,86 @@ function MapLibreRouteMap({
 }) {
   const { end, route, routes, setChosen } = directions;
   const element = useRef(null);
-  const [map, setMap] = useState(null);
+  const [glState, setGlState] = useState(null);
   const [styleReady, setStyleReady] = useState(false);
   const [tileError, setTileError] = useState(false);
   const riderRef = useRef(null);
   const start = coordinates(origin);
   const moving = view === 'navigate';
+  const map = glState?.map;
+  const maplibregl = glState?.maplibregl;
 
   useEffect(() => {
-    let usingRaster = false;
-    const center = start || end || { lat: 11.0168, lng: 76.9558 };
-    const instance = new maplibregl.Map({
-      container: element.current,
-      style: vectorStyleUrl,
-      center: [center.lng, center.lat],
-      zoom: 14,
-      maxZoom: 19,
-      interactive: !compact || !!onPan || !!pickPin,
-      scrollZoom: !compact,
-      attributionControl: true,
-    });
-    if (!compact) {
-      instance.addControl(new maplibregl.FullscreenControl(), 'top-right');
-    }
-    const ensureRouteLayers = () => {
-      if (!instance.getSource('cn-routes')) {
-        instance.addSource('cn-routes', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
-        instance.addLayer({
-          id: 'cn-route-alt',
-          type: 'line',
-          source: 'cn-routes',
-          filter: ['==', ['get', 'active'], 0],
-          layout: { 'line-join': 'round', 'line-cap': 'round' },
-          paint: { 'line-color': '#94a3b8', 'line-width': 5, 'line-opacity': 0.8 },
-        });
-        instance.addLayer({
-          id: 'cn-route-casing',
-          type: 'line',
-          source: 'cn-routes',
-          filter: ['==', ['get', 'active'], 1],
-          layout: { 'line-join': 'round', 'line-cap': 'round' },
-          paint: { 'line-color': '#1e3a8a', 'line-width': 9 },
-        });
-        instance.addLayer({
-          id: 'cn-route-active',
-          type: 'line',
-          source: 'cn-routes',
-          filter: ['==', ['get', 'active'], 1],
-          layout: { 'line-join': 'round', 'line-cap': 'round' },
-          paint: { 'line-color': '#2563eb', 'line-width': 5.5 },
-        });
+    let disposed = false;
+    let instance;
+    let observer;
+    Promise.all([import('maplibre-gl'), import('maplibre-gl/dist/maplibre-gl.css')]).then(([gl]) => {
+      if (disposed || !element.current?.isConnected) return;
+      let usingRaster = false;
+      const center = start || end || { lat: 11.0168, lng: 76.9558 };
+      instance = new gl.Map({
+        container: element.current,
+        style: vectorStyleUrl,
+        center: [center.lng, center.lat],
+        zoom: 14,
+        maxZoom: 19,
+        interactive: !compact || !!onPan || !!pickPin,
+        scrollZoom: !compact,
+        attributionControl: true,
+      });
+      if (!compact) {
+        instance.addControl(new gl.FullscreenControl(), 'top-right');
       }
-      setStyleReady(true);
-    };
-    instance.on('load', ensureRouteLayers);
-    instance.on('styledata', ensureRouteLayers);
-    instance.on('error', (ev) => {
-      if (!usingRaster && (!ev?.sourceId || ev?.error?.status >= 400)) {
-        usingRaster = true;
-        setTileError(false);
-        try { instance.setStyle(buildUrbanRasterStyle()); } catch { setTileError(true); }
-      }
+      const ensureRouteLayers = () => {
+        ensureUrbanPoiLayers(instance);
+        if (!instance.getSource('cn-routes')) {
+          instance.addSource('cn-routes', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+          instance.addLayer({
+            id: 'cn-route-alt',
+            type: 'line',
+            source: 'cn-routes',
+            filter: ['==', ['get', 'active'], 0],
+            layout: { 'line-join': 'round', 'line-cap': 'round' },
+            paint: { 'line-color': '#94a3b8', 'line-width': 5, 'line-opacity': 0.8 },
+          });
+          instance.addLayer({
+            id: 'cn-route-casing',
+            type: 'line',
+            source: 'cn-routes',
+            filter: ['==', ['get', 'active'], 1],
+            layout: { 'line-join': 'round', 'line-cap': 'round' },
+            paint: { 'line-color': '#1e3a8a', 'line-width': 9 },
+          });
+          instance.addLayer({
+            id: 'cn-route-active',
+            type: 'line',
+            source: 'cn-routes',
+            filter: ['==', ['get', 'active'], 1],
+            layout: { 'line-join': 'round', 'line-cap': 'round' },
+            paint: { 'line-color': '#2563eb', 'line-width': 5.5 },
+          });
+        }
+        setStyleReady(true);
+      };
+      instance.on('load', ensureRouteLayers);
+      instance.on('styledata', ensureRouteLayers);
+      instance.on('error', (ev) => {
+        if (!usingRaster && (!ev?.sourceId || ev?.error?.status >= 400)) {
+          usingRaster = true;
+          setTileError(false);
+          try { instance.setStyle(buildUrbanRasterStyle()); } catch { setTileError(true); }
+        }
+      });
+      observer = new ResizeObserver(() => instance.resize());
+      observer.observe(element.current);
+      setGlState({ map: instance, maplibregl: gl });
     });
-    const observer = new ResizeObserver(() => instance.resize());
-    observer.observe(element.current);
-    setMap(instance);
     return () => {
-      observer.disconnect();
+      disposed = true;
+      observer?.disconnect();
       setStyleReady(false);
-      instance.remove();
+      instance?.remove();
+      setGlState(null);
     };
   }, [compact]);
 
@@ -265,26 +282,26 @@ function MapLibreRouteMap({
   }, [map, pickPin]);
 
   useEffect(() => {
-    if (!map || !start) return;
-    riderRef.current = glBadgeMarker(map, start, 'rider', originLabel);
+    if (!map || !maplibregl || !start) return;
+    riderRef.current = glBadgeMarker(maplibregl, map, start, 'rider', originLabel);
     return () => {
       riderRef.current?.remove();
       riderRef.current = null;
     };
-  }, [map, Boolean(start), originLabel]);
+  }, [map, maplibregl, Boolean(start), originLabel]);
 
   useEffect(() => {
     if (riderRef.current && start) riderRef.current.setLngLat([start.lng, start.lat]);
   }, [start?.lat, start?.lng]);
 
   useEffect(() => {
-    if (!map || !end) return;
-    const pin = glBadgeMarker(map, end, 'destination', destinationLabel);
+    if (!map || !maplibregl || !end) return;
+    const pin = glBadgeMarker(maplibregl, map, end, 'destination', destinationLabel);
     return () => { pin.remove(); };
-  }, [map, end?.lat, end?.lng, destinationLabel]);
+  }, [map, maplibregl, end?.lat, end?.lng, destinationLabel]);
 
   useEffect(() => {
-    if (!map || !styleReady) return;
+    if (!map || !maplibregl || !styleReady) return;
     const src = map.getSource('cn-routes');
     if (!src) return;
     if (!route || view === 'place') {
@@ -292,7 +309,7 @@ function MapLibreRouteMap({
       return;
     }
     const markers = [];
-    route.stops.forEach(stop => markers.push(glBadgeMarker(map, stop, 'stop', 'Stop')));
+    route.stops.forEach(stop => markers.push(glBadgeMarker(maplibregl, map, stop, 'stop', 'Stop')));
     const features = routes.map((path, index) => {
       const active = path === route;
       if (!compact && (!moving || !active)) {
@@ -300,7 +317,7 @@ function MapLibreRouteMap({
         const text = active ? durationLabel(path.duration) : !diff ? 'Similar ETA' :
           Math.abs(diff) + ' min ' + (diff > 0 ? 'slower' : 'faster');
         const pt = path.path[Math.floor(path.path.length * (active ? 0.52 : index % 2 ? 0.32 : 0.72))];
-        if (pt) markers.push(glBadgeMarker(map, pt, active ? 'time' : 'alternative', text, text, !moving && !active ? () => setChosen(index) : undefined));
+        if (pt) markers.push(glBadgeMarker(maplibregl, map, pt, active ? 'time' : 'alternative', text, text, !moving && !active ? () => setChosen(index) : undefined));
       }
       return {
         type: 'Feature',
@@ -310,14 +327,14 @@ function MapLibreRouteMap({
     });
     src.setData({ type: 'FeatureCollection', features });
     return () => { markers.forEach(m => m.remove()); };
-  }, [map, styleReady, route, routes, view, compact, moving, setChosen]);
+  }, [map, maplibregl, styleReady, route, routes, view, compact, moving, setChosen]);
 
   useEffect(() => {
     if (map && zoom) map.setZoom(map.getZoom() + zoom.delta);
   }, [map, zoom]);
 
   useEffect(() => {
-    if (!map || camera === 'free') return;
+    if (!map || !maplibregl || camera === 'free') return;
     const bearing = !compact && camera === 'follow' && moving && !northUp && Number.isFinite(origin?.heading) ? origin.heading : 0;
     if (camera === 'follow' && start) {
       map.easeTo({
@@ -344,7 +361,7 @@ function MapLibreRouteMap({
       const pt = end || start;
       map.jumpTo({ center: [pt.lng, pt.lat], zoom: 15, bearing: 0 });
     }
-  }, [map, camera, view, compact, route, Boolean(start), end?.lat, end?.lng, zoomLevel, northUp, camera === 'follow' && origin?.heading,
+  }, [map, maplibregl, camera, view, compact, route, Boolean(start), end?.lat, end?.lng, zoomLevel, northUp, camera === 'follow' && origin?.heading,
     camera === 'follow' && start?.lat, camera === 'follow' && start?.lng]);
 
   useEffect(() => {

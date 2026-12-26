@@ -1,6 +1,7 @@
 import { isPoint, prepareRoute } from './routeProgress';
 import { api } from '../api';
-import { circle, point as turfPoint } from '@turf/turf';
+import circle from '@turf/circle';
+import { point as turfPoint } from '@turf/helpers';
 
 // Default to the zero-budget OpenStreetMap + MapLibre + Nominatim + OSRM stack.
 // Set VITE_MAP_PROVIDER=google to switch back to Google Maps if configured later.
@@ -35,6 +36,17 @@ export function buildUrbanRasterStyle() {
     },
     layers: [{ id: 'osm-tiles', type: 'raster', source: 'osm', minzoom: 0, maxzoom: 19 }],
   };
+}
+
+export function ensureUrbanPoiLayers(map) {
+  const zoomRanges = { poi_r1: 13.5, poi_r7: 14.5, poi_r20: 15.5 };
+  for (const id of ['poi_r1', 'poi_r7', 'poi_r20', 'poi_transit']) {
+    if (!map.getLayer(id)) continue;
+    try {
+      map.setLayoutProperty(id, 'visibility', 'visible');
+      if (zoomRanges[id]) map.setLayerZoomRange(id, zoomRanges[id], 24);
+    } catch { /* ignore style transition errors */ }
+  }
 }
 
 const profiles = { TWO_WHEELER: 'motor_scooter', DRIVING: 'auto', WALKING: 'pedestrian' };

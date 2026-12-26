@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { MdMyLocation, MdClose, MdLocationOn, MdSearch } from 'react-icons/md';
 import { api } from '../api';
-import { accuracyCircleGeoJson, buildUrbanRasterStyle, isWithinTamilNadu, openMaps, tileUrl, vectorStyleUrl } from '../navigation/openRouting';
+import { accuracyCircleGeoJson, buildUrbanRasterStyle, ensureUrbanPoiLayers, isWithinTamilNadu, openMaps, tileUrl, vectorStyleUrl } from '../navigation/openRouting';
 import { isPoint, meters } from '../navigation/routeProgress';
 import { loadGoogleMaps, authEvent, authFailed } from '../utils/googleMapsLoader';
 import './location.css';
@@ -90,10 +90,14 @@ async function maplibreMap(element, initial, select, label, centerPin, onPoiSele
     }
   };
 
-  map.on('load', ensureAccuracyLayer);
+  map.on('load', () => {
+    ensureAccuracyLayer();
+    ensureUrbanPoiLayers(map);
+  });
+  map.on('styledata', () => ensureUrbanPoiLayers(map));
 
   const loadPois = async () => {
-    if (!select || map.getZoom() < 14) return;
+    if (!select || map.getZoom() < 15) return;
     const b = map.getBounds();
     try {
       const res = await api.nearbyPois({
@@ -124,7 +128,24 @@ async function maplibreMap(element, initial, select, label, centerPin, onPoiSele
   };
 
   if (select) {
-    map.on('click', (e) => select({ lat: e.lngLat.lat, lng: e.lngLat.lng }, 'map_click'));
+    map.on('click', (e) => {
+      if (onPoiSelect) {
+        const poiLayers = ['poi_r1', 'poi_r7', 'poi_r20', 'poi_transit'].filter(id => map.getLayer(id));
+        const hits = poiLayers.length ? map.queryRenderedFeatures(e.point, { layers: poiLayers }) : [];
+        const hit = hits[0];
+        if (hit?.properties?.name) {
+          onPoiSelect({
+            placeId: String(hit.id || hit.properties.osm_id || hit.properties.name),
+            name: hit.properties.name,
+            category: hit.properties.subclass || hit.properties.class || 'Landmark',
+            address: '',
+            location: { lat: e.lngLat.lat, lng: e.lngLat.lng },
+          });
+          return;
+        }
+      }
+      select({ lat: e.lngLat.lat, lng: e.lngLat.lng }, 'map_click');
+    });
     if (centerPin) {
       map.on('dragend', () => {
         const c = map.getCenter();

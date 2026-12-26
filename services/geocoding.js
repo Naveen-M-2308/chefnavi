@@ -1,9 +1,11 @@
+const mongoose = require('mongoose');
 const { point } = require('../models/GeoPoint');
 const { check } = require('./delivery');
 
 const TAMIL_NADU_BOUNDS = { minLat: 8.0, maxLat: 13.65, minLng: 76.2, maxLng: 80.4 };
 const NOMINATIM_UA = 'ChefNavi/1.0 (https://chefnavi.vercel.app; contact@chefnavi.vercel.app)';
 const CACHE_TTL_MS = 15 * 60 * 1000;
+const DB_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const POI_CACHE_TTL_MS = 5 * 60 * 1000;
 
 const geocodeCache = new Map();
@@ -11,6 +13,7 @@ const poiCache = new Map();
 let nominatimNextAt = 0;
 let nominatimQueue = Promise.resolve();
 let overpassNextAt = 0;
+let dbIndexReady = false;
 
 const normalize = s => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
 
@@ -18,6 +21,13 @@ function isWithinTamilNadu(lat, lng) {
   return Number.isFinite(lat) && Number.isFinite(lng) &&
     lat >= TAMIL_NADU_BOUNDS.minLat && lat <= TAMIL_NADU_BOUNDS.maxLat &&
     lng >= TAMIL_NADU_BOUNDS.minLng && lng <= TAMIL_NADU_BOUNDS.maxLng;
+}
+
+function isTamilNaduAdmin(address = {}) {
+  const iso = String(address['ISO3166-2-lvl4'] || '').toUpperCase();
+  if (iso) return iso === 'IN-TN';
+  const state = String(address.state || '');
+  return !state || /tamil\s*nadu|தமிழ்நாடு/i.test(state);
 }
 
 function getCached(map, key, ttl) {
@@ -38,23 +48,84 @@ function setCached(map, key, value, max = 250) {
   map.set(key, { at: Date.now(), value });
 }
 
-function scheduleNominatim(task) {
-  const run = nominatimQueue.then(async () => {
-    const wait = Math.max(0, nominatimNextAt - Date.now());
-    if (wait > 0) await new Promise(r => setTimeout(r, wait));
-    nominatimNextAt = Date.now() + 1100;
-    return task();
+function dbReady() {
+  return mongoose.connection?.readyState === 1 && mongoose.connection?.db;
+}
+
+async function getSharedGeocodeCache(cacheKey) {
+  const mem = getCached(geocodeCache, cacheKey, CACHE_TTL_MS);
+  if (mem) return mem;
+  if (!dbReady()) return null;
+  try {
+    const doc = await mongoose.connection.db.collection('geocode_cache').findOne({ _id: cacheKey });
+    if (doc && Array.isArray(doc.places) && (Date.now() - new Date(doc.createdAt).getTime()) < DB_CACHE_TTL_MS) {
+      setCached(geocodeCache, cacheKey, doc.places);
+      return doc.places;
+    }
+  } catch { /* fallback to upstream */ }
+  return null;
+}
+
+async function setSharedGeocodeCache(cacheKey, places) {
+  setCached(geocodeCache, cacheKey, places);
+  if (!dbReady() || !places.length) return;
+  try {
+    const col = mongoose.connection.db.collection('geocode_cache');
+    if (!dbIndexReady) {
+      dbIndexReady = true;
+      col.createIndex({ createdAt: 1 }, { expireAfterSeconds: 86400 }).catch(() => {});
+    }
+    await col.updateOne(
+      { _id: cacheKey },
+      { $set: { places, createdAt: new Date() } },
+      { upsert: true }
+    );
+  } catch { /* non-fatal cache write */ }
+}
+
+async function acquireNominatimSlot() {
+  if (dbReady()) {
+    try {
+      const col = mongoose.connection.db.collection('provider_throttles');
+      const now = Date.now();
+      const res = await col.findOneAndUpdate(
+        { _id: 'nominatim' },
+        [
+          {
+            $set: {
+              nextAt: {
+                $add: [
+                  { $max: [{ $ifNull: ['$nextAt', now] }, now] },
+                  1150,
+                ],
+              },
+            },
+          },
+        ],
+        { upsert: true, returnDocument: 'before' }
+      );
+      const prevNext = res?.nextAt ?? now;
+      const wait = Math.max(0, prevNext - now);
+      if (wait > 0 && wait <= 10000) await new Promise(r => setTimeout(r, wait));
+      return;
+    } catch { /* fallback to process queue */ }
+  }
+  await new Promise(resolve => {
+    nominatimQueue = nominatimQueue.then(async () => {
+      const wait = Math.max(0, nominatimNextAt - Date.now());
+      if (wait > 0) await new Promise(r => setTimeout(r, wait));
+      nominatimNextAt = Date.now() + 1100;
+      resolve();
+    }).catch(resolve);
   });
-  nominatimQueue = run.catch(() => {});
-  return run;
 }
 
 function mapNominatimItem(item, isQuery) {
   const lat = Number(item?.lat);
   const lng = Number(item?.lon);
   const geo = point({ lat, lng });
-  if (!geo || !isWithinTamilNadu(lat, lng)) return null;
-  const a = item.address || {};
+  const a = item?.address || {};
+  if (!geo || !isWithinTamilNadu(lat, lng) || !isTamilNaduAdmin(a)) return null;
   const buildingName = item.name && item.name !== a.road && item.name !== a.city && item.name !== a.state
     ? item.name : (a.building || a.amenity || a.hospital || a.hotel || a.shop || '');
   const village = a.suburb || a.neighbourhood || a.village || a.hamlet || a.residential || '';
@@ -86,50 +157,82 @@ function mapNominatimItem(item, isQuery) {
   };
 }
 
+function scorePlaceMatch(place, rawQuery) {
+  const tokens = String(rawQuery || '').toLowerCase().split(/[\s,]+/).filter(t => t.length >= 3);
+  if (!tokens.length) return 0;
+  const hay = [place.formattedAddress, place.district, place.taluk, place.city, place.village, place.postalCode]
+    .filter(Boolean).join(' ').toLowerCase();
+  let score = 0;
+  for (const t of tokens) {
+    if (hay.includes(t)) score += 2;
+  }
+  if (place.postalCode && tokens.includes(String(place.postalCode))) score += 4;
+  return score;
+}
+
+async function fetchNominatimWithRetry(url) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const response = await fetch(url, {
+      headers: { 'User-Agent': NOMINATIM_UA, Accept: 'application/json' },
+      signal: AbortSignal.timeout(8000),
+    }).catch(() => null);
+    if (response?.status === 429) return response;
+    if (response?.ok) return response;
+    if (attempt === 0 && (!response || response.status >= 500)) {
+      await new Promise(r => setTimeout(r, 1200));
+      continue;
+    }
+    return response;
+  }
+  return null;
+}
+
 async function searchNominatim(params) {
   const base = (process.env.NOMINATIM_URL || 'https://nominatim.openstreetmap.org').replace(/\/$/, '');
   const cacheKey = params.q
     ? `q:${String(params.q).trim().toLowerCase()}`
     : `r:${Number(params.lat).toFixed(5)},${Number(params.lon).toFixed(5)}`;
-  const cached = getCached(geocodeCache, cacheKey, CACHE_TTL_MS);
+  const cached = await getSharedGeocodeCache(cacheKey);
   if (cached) return cached;
 
   const isPublic = base.includes('nominatim.openstreetmap.org');
-  const exec = async () => {
-    const url = new URL(base + (params.q ? '/search' : '/reverse'));
-    const qs = {
-      format: 'jsonv2',
-      addressdetails: '1',
-      'accept-language': 'en',
-      ...(params.q ? {
-        q: params.q,
-        countrycodes: 'in',
-        viewbox: `${TAMIL_NADU_BOUNDS.minLng},${TAMIL_NADU_BOUNDS.maxLat},${TAMIL_NADU_BOUNDS.maxLng},${TAMIL_NADU_BOUNDS.minLat}`,
-        bounded: '1',
-        limit: '5',
-      } : {
-        lat: String(params.lat),
-        lon: String(params.lon),
-        zoom: '18',
-      }),
-    };
-    url.search = new URLSearchParams(qs);
-    const response = await fetch(url, {
-      headers: { 'User-Agent': NOMINATIM_UA, Accept: 'application/json' },
-      signal: AbortSignal.timeout(8000),
-    }).catch(() => null);
-    if (response?.status === 429) {
-      check(false, 'Address lookup is temporarily busy. Please wait a moment and try again.', 429);
-    }
-    check(response?.ok, 'Address lookup unavailable. Confirm the pin and enter your address.', 503);
-    const data = await response.json();
-    const list = Array.isArray(data) ? data : [data];
-    const places = list.map(item => mapNominatimItem(item, Boolean(params.q))).filter(Boolean);
-    if (places.length) setCached(geocodeCache, cacheKey, places);
-    return places;
-  };
+  if (isPublic) await acquireNominatimSlot();
 
-  return isPublic ? scheduleNominatim(exec) : exec();
+  const url = new URL(base + (params.q ? '/search' : '/reverse'));
+  const qs = {
+    format: 'jsonv2',
+    addressdetails: '1',
+    'accept-language': 'en',
+    ...(params.q ? {
+      q: params.q,
+      countrycodes: 'in',
+      viewbox: `${TAMIL_NADU_BOUNDS.minLng},${TAMIL_NADU_BOUNDS.maxLat},${TAMIL_NADU_BOUNDS.maxLng},${TAMIL_NADU_BOUNDS.minLat}`,
+      bounded: '1',
+      limit: '8',
+    } : {
+      lat: String(params.lat),
+      lon: String(params.lon),
+      zoom: '18',
+    }),
+  };
+  url.search = new URLSearchParams(qs);
+  const response = await fetchNominatimWithRetry(url);
+  if (response?.status === 429) {
+    check(false, 'Address lookup is temporarily busy. Please wait a moment and try again.', 429);
+  }
+  check(response?.ok, 'Address lookup unavailable. Confirm the pin and enter your address.', 503);
+  const data = await response.json();
+  const list = Array.isArray(data) ? data : [data];
+  let places = list.map(item => mapNominatimItem(item, Boolean(params.q))).filter(Boolean);
+  if (params.q && places.length > 1) {
+    places = places
+      .map((p, idx) => ({ p, s: scorePlaceMatch(p, params.q), idx }))
+      .sort((a, b) => (b.s - a.s) || (a.idx - b.idx))
+      .map(x => x.p)
+      .slice(0, 5);
+  }
+  if (places.length) await setSharedGeocodeCache(cacheKey, places);
+  return places;
 }
 
 async function search(params, allowDemo = false) {
@@ -270,4 +373,4 @@ async function recoverAddress(info, lookup = search) {
   return matches.length === 1 ? { ...matches[0], formattedAddress: address, source: 'address-match' } : null;
 }
 
-module.exports = { search, recoverAddress, fetchNearbyPois, isWithinTamilNadu, TAMIL_NADU_BOUNDS };
+module.exports = { search, recoverAddress, fetchNearbyPois, isWithinTamilNadu, isTamilNaduAdmin, TAMIL_NADU_BOUNDS };
