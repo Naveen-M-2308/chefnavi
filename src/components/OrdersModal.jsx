@@ -183,6 +183,7 @@ export default function OrdersModal({ isOpen, onClose, onOpen, user, latestOrder
                   {stages.map((label, idx) => {
                     const active = idx <= stageIdx;
                     const isTravelActive = idx === 1 && active;
+                    const isCompletedActive = idx === 2 && active;
                     return (
                       <div
                         key={label}
@@ -192,11 +193,11 @@ export default function OrdersModal({ isOpen, onClose, onOpen, user, latestOrder
                           textAlign: 'center',
                           fontSize: 12,
                           fontWeight: 700,
-                          background: isTravelActive ? '#f59e0b' : active ? 'var(--accent)' : 'var(--surface-alt)',
+                          background: isCompletedActive ? '#16a34a' : isTravelActive ? '#f59e0b' : active ? 'var(--accent)' : 'var(--surface-alt)',
                           color: active ? '#fff' : 'var(--ink-muted)',
                         }}
                       >
-                        {isTravelActive ? `✓ ${label}` : label}
+                        {isTravelActive || isCompletedActive ? `✓ ${label}` : label}
                       </div>
                     );
                   })}
