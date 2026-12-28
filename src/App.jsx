@@ -487,80 +487,6 @@ export default function App() {
         </div>
       </section>
 
-      <section
-        className="container"
-        id="about-section"
-        style={{
-          minHeight: '100vh',
-          display: 'flex',
-          alignItems: 'center',
-          paddingTop: 48,
-          paddingBottom: 48,
-        }}
-      >
-        <div
-          style={{
-            width: '100%',
-            background: 'var(--surface)',
-            border: '1px solid var(--border)',
-            borderRadius: 24,
-            padding: '44px 36px',
-            boxShadow: 'var(--shadow-md)',
-          }}
-        >
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 32, alignItems: 'center', marginBottom: 32 }}>
-            <div>
-              <span className="status-pill">About CHEFNAVI</span>
-              <h2 style={{ fontFamily: 'Playfair Display, serif', fontSize: 'clamp(28px, 3.6vw, 42px)', lineHeight: 1.15, margin: '14px 0 14px' }}>
-                Crafted by Chefs. Delivered with Precision.
-              </h2>
-              <p style={{ color: 'var(--ink-muted)', lineHeight: 1.75, margin: '0 0 14px', fontSize: 15.5 }}>
-                CHEFNAVI was founded with a simple promise: restaurant-grade culinary craft shouldn’t
-                lose its soul in transit. We partner directly with chef-led kitchens, source farm-fresh
-                produce every morning, and prepare every bowl, wood-fired pizza, and artisan burger
-                strictly to order.
-              </p>
-              <p style={{ color: 'var(--ink-muted)', lineHeight: 1.75, margin: 0, fontSize: 15.5 }}>
-                Our 4-role platform connects Customers, Partner Kitchens, Delivery Riders, and
-                Operations in real time—featuring live 3-stage order tracking, interactive map routing,
-                and 4-digit OTP-verified doorstep handoff.
-              </p>
-            </div>
-
-            <div style={{ borderRadius: 20, overflow: 'hidden', border: '1px solid var(--border)', height: 340 }}>
-              <img
-                src="https://images.unsplash.com/photo-1556910103-1c02745aae4d?auto=format&fit=crop&w=560&fm=webp&q=75"
-                alt="CHEFNAVI Chef Cooking"
-                width={520}
-                height={340}
-                loading="lazy"
-                decoding="async"
-                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
-              />
-            </div>
-          </div>
-
-          <div className="kpi-grid" style={{ marginBottom: 0 }}>
-            <div className="kpi-card">
-              <span>🍲 Freshly Cooked</span>
-              <strong style={{ fontSize: 18 }}>100% Made to Order</strong>
-            </div>
-            <div className="kpi-card">
-              <span>⚡ Express Delivery</span>
-              <strong style={{ fontSize: 18 }}>25 Min Avg. Time</strong>
-            </div>
-            <div className="kpi-card">
-              <span>🔐 Safe Handoff</span>
-              <strong style={{ fontSize: 18 }}>4-Digit Delivery OTP</strong>
-            </div>
-            <div className="kpi-card">
-              <span>⭐ Top Rated</span>
-              <strong style={{ fontSize: 18 }}>4.9 / 5.0 Customer Score</strong>
-            </div>
-          </div>
-        </div>
-      </section>
-
       {dishes.length > 0 && (
         <Suspense fallback={null}>
           <PopularGallery dishes={dishes} onSelectDish={setSelectedDish} />
@@ -895,6 +821,80 @@ export default function App() {
         </svg>
         WhatsApp
       </a>
+
+      <section
+        className="container"
+        id="about-section"
+        style={{
+          minHeight: '100vh',
+          display: 'flex',
+          alignItems: 'center',
+          paddingTop: 48,
+          paddingBottom: 48,
+        }}
+      >
+        <div
+          style={{
+            width: '100%',
+            background: 'var(--surface)',
+            border: '1px solid var(--border)',
+            borderRadius: 24,
+            padding: '44px 36px',
+            boxShadow: 'var(--shadow-md)',
+          }}
+        >
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))', gap: 32, alignItems: 'center', marginBottom: 32 }}>
+            <div>
+              <span className="status-pill">About CHEFNAVI</span>
+              <h2 style={{ fontFamily: 'Playfair Display, serif', fontSize: 'clamp(28px, 3.6vw, 42px)', lineHeight: 1.15, margin: '14px 0 14px' }}>
+                Crafted by Chefs. Delivered with Precision.
+              </h2>
+              <p style={{ color: 'var(--ink-muted)', lineHeight: 1.75, margin: '0 0 14px', fontSize: 15.5 }}>
+                CHEFNAVI was founded with a simple promise: restaurant-grade culinary craft shouldn’t
+                lose its soul in transit. We partner directly with chef-led kitchens, source farm-fresh
+                produce every morning, and prepare every bowl, wood-fired pizza, and artisan burger
+                strictly to order.
+              </p>
+              <p style={{ color: 'var(--ink-muted)', lineHeight: 1.75, margin: 0, fontSize: 15.5 }}>
+                Our 4-role platform connects Customers, Partner Kitchens, Delivery Riders, and
+                Operations in real time—featuring live 3-stage order tracking, interactive map routing,
+                and 4-digit OTP-verified doorstep handoff.
+              </p>
+            </div>
+
+            <div style={{ borderRadius: 20, overflow: 'hidden', border: '1px solid var(--border)', height: 340 }}>
+              <img
+                src="https://images.unsplash.com/photo-1556910103-1c02745aae4d?auto=format&fit=crop&w=560&fm=webp&q=75"
+                alt="CHEFNAVI Chef Cooking"
+                width={520}
+                height={340}
+                loading="lazy"
+                decoding="async"
+                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+              />
+            </div>
+          </div>
+
+          <div className="kpi-grid" style={{ marginBottom: 0 }}>
+            <div className="kpi-card">
+              <span>🍲 Freshly Cooked</span>
+              <strong style={{ fontSize: 18 }}>100% Made to Order</strong>
+            </div>
+            <div className="kpi-card">
+              <span>⚡ Express Delivery</span>
+              <strong style={{ fontSize: 18 }}>25 Min Avg. Time</strong>
+            </div>
+            <div className="kpi-card">
+              <span>🔐 Safe Handoff</span>
+              <strong style={{ fontSize: 18 }}>4-Digit Delivery OTP</strong>
+            </div>
+            <div className="kpi-card">
+              <span>⭐ Top Rated</span>
+              <strong style={{ fontSize: 18 }}>4.9 / 5.0 Customer Score</strong>
+            </div>
+          </div>
+        </div>
+      </section>
 
       <Footer onNavAction={handleNavAction} />
     </div>
