@@ -81,6 +81,7 @@ export default function Navbar({
   return (
     <>
       <div
+        className="top-promo-bar"
         style={{
           background: '#1e293b',
           color: 'rgba(248,250,252,0.88)',
