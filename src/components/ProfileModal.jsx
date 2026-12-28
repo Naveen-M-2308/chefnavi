@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { MdAddLocationAlt, MdDeleteOutline, MdLocalShipping, MdLogout } from 'react-icons/md';
 import { api } from '../api';
 import LocationPicker, { hasEntrance } from './LocationPicker';
 
@@ -14,7 +15,7 @@ const DEFAULT_AVATARS = {
   )}`,
 };
 
-export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onOpenOrders, onLogout, onResetTheme }) {
+export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onOpenOrders, onLogout }) {
   const [editing, setEditing] = useState(false);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -22,7 +23,6 @@ export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onO
   const [gender, setGender] = useState('male');
   const [avatar, setAvatar] = useState('');
   const [addresses, setAddresses] = useState([]);
-  const [sessions, setSessions] = useState([]);
   const [newAddr, setNewAddr] = useState({ label: 'Home' });
   const [addingAddress, setAddingAddress] = useState(false);
   const [msg, setMsg] = useState('');
@@ -36,7 +36,6 @@ export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onO
     setGender(user.gender || 'male');
     setAvatar(user.avatar || '');
     setEditing(false);
-    setSessions([]);
     setMsg('');
     setError('');
     api.getAddresses().then((res) => setAddresses(res.addresses || [])).catch(() => {});
@@ -181,15 +180,24 @@ export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onO
             <button
               type="button"
               className="btn btn-ghost btn-sm"
-              style={{ color: 'var(--nonveg)' }}
+              style={{ color: 'var(--nonveg)', display: 'inline-flex', alignItems: 'center', gap: 4 }}
               onClick={() => api.deleteAddress(a._id).then(() => setAddresses((prev) => prev.filter((x) => x._id !== a._id)))}
             >
-              Delete
+              <MdDeleteOutline /> Delete
             </button>
           </div>
         ))}
 
-        {!addingAddress ? <button type="button" className="btn btn-ghost" onClick={() => setAddingAddress(true)}>+ Add Address</button> :
+        {!addingAddress ? (
+          <button
+            type="button"
+            className="btn btn-ghost"
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}
+            onClick={() => setAddingAddress(true)}
+          >
+            <MdAddLocationAlt /> Add Address
+          </button>
+        ) :
         <form onSubmit={handleAddAddress} className="form-group">
           <select value={newAddr.label} onChange={(e) => setNewAddr({ ...newAddr, label: e.target.value })}>
             <option value="Home">Home</option>
@@ -208,51 +216,25 @@ export default function ProfileModal({ isOpen, onClose, user, onUserUpdated, onO
           <button
             type="button"
             className="btn btn-primary"
-            style={{ flex: 1, justifyContent: 'center' }}
+            style={{ flex: 1, justifyContent: 'center', display: 'inline-flex', alignItems: 'center', gap: 8 }}
             onClick={() => {
               onClose();
               onOpenOrders();
             }}
           >
-            📦 Track Orders
+            <MdLocalShipping /> Track Orders
           </button>
           <button
             type="button"
             className="btn btn-ghost"
-            style={{ flex: 1, justifyContent: 'center' }}
-            onClick={async () => {
-              onResetTheme?.();
-              setAvatar('');
-              setGender('male');
-              try {
-                const res = await api.updateProfile({ name, phone, address, gender: 'male', avatar: '' });
-                onUserUpdated(res.user);
-                setMsg('Theme and profile image reset to default.');
-              } catch (err) {
-                setError(err.message);
-              }
-            }}
-          >
-            ↺ Reset Theme & Image
-          </button>
-          <button
-            type="button"
-            className="btn btn-ghost"
-            style={{ flex: 1, justifyContent: 'center', color: 'var(--nonveg)' }}
+            style={{ flex: 1, justifyContent: 'center', color: 'var(--nonveg)', display: 'inline-flex', alignItems: 'center', gap: 8 }}
             onClick={() => {
               onClose();
               onLogout();
             }}
           >
-            Sign Out
+            <MdLogout /> Sign Out
           </button>
-          <button className="btn btn-ghost" onClick={() => api.sessions().then(r => setSessions(r.sessions)).catch(e => setMsg(e.message))}>
-            Signed-in devices
-          </button>
-          {sessions.map((s, i) => <small key={i} style={{ overflowWrap: 'anywhere' }}>
-            {s.current ? 'This device · ' : ''}{new Date(s.createdAt).toLocaleString()} · {s.device}
-          </small>)}
-          <button className="btn btn-ghost" onClick={() => { onLogout(true); onClose(); }}>Sign out everywhere</button>
         </div>
       </div>
     </div>
