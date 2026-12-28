@@ -242,6 +242,16 @@ router.patch('/me/orders/:id', validateObjectId, otpLimit, handler(async (req, r
   check(stage && next === stage[0], 'Refresh your order and complete the current step.', 409);
   filter.deliveryStatus = current.deliveryStatus;
   const patch = { deliveryStatus: next };
+  if (liveStages.includes(next) && !point(current.riderLocation) && point(req.rider?.geo)) {
+    const riderPt = latLng(req.rider.geo);
+    patch.riderLocation = {
+      ...riderPt,
+      heading: req.rider.heading,
+      speedKmh: req.rider.speedKmh,
+      accuracy: req.rider.geo.accuracy || 50,
+      updatedAt: req.rider.lastFix || new Date(),
+    };
+  }
   const update = { $set: patch, $push: { timeline: stamp(stage[1]) } };
   if (['On the Way', 'Arrived at Customer', 'OTP Verified', 'Delivered'].includes(next)) {
     check(destinationPoint(current), 'Waiting for customer location confirmation.', 409);
