@@ -14,6 +14,8 @@ const TABS = [
 
 export default function RestaurantDashboard({ onClose, onLogout }) {
   const [tab, setTab] = useState('dashboard');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [expandedOrderId, setExpandedOrderId] = useState(null);
   const [dash, setDash] = useState(null);
   const [dishes, setDishes] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -136,35 +138,51 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
     <div className="admin-shell">
       <aside className="admin-sidebar">
         <div className="admin-brand">
-          <div className="brand-mark">R</div>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 16 }}>Restaurant Panel</div>
-            <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)' }}>
-              {dash?.restaurant?.name || 'CHEFNAVI Partner'}
+          <div className="admin-brand-info">
+            <div className="brand-mark">R</div>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>Restaurant Panel</div>
+              <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)' }}>
+                {dash?.restaurant?.name || 'CHEFNAVI Partner'}
+              </div>
             </div>
           </div>
+          <button
+            type="button"
+            className="admin-menu-toggle"
+            aria-label="Toggle navigation"
+            aria-expanded={mobileNavOpen}
+            onClick={() => setMobileNavOpen((prev) => !prev)}
+          >
+            {mobileNavOpen ? '✕' : '☰'}
+          </button>
         </div>
 
-        <nav className="admin-nav">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              className={`admin-nav-btn ${tab === t.id ? 'active' : ''}`}
-              onClick={() => setTab(t.id)}
-            >
-              <span>{t.icon}</span>
-              <span>{t.label}</span>
-            </button>
-          ))}
-        </nav>
+        <div className={`admin-sidebar-body ${mobileNavOpen ? 'open' : ''}`}>
+          <nav className="admin-nav">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                className={`admin-nav-btn ${tab === t.id ? 'active' : ''}`}
+                onClick={() => {
+                  setTab(t.id);
+                  setMobileNavOpen(false);
+                }}
+              >
+                <span>{t.icon}</span>
+                <span>{t.label}</span>
+              </button>
+            ))}
+          </nav>
 
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <button className="btn btn-ghost admin-exit-btn" onClick={onClose}>
-            ← Storefront
-          </button>
-          <button className="btn btn-ghost admin-exit-btn" onClick={onLogout}>
-            Sign Out
-          </button>
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <button className="btn btn-ghost admin-exit-btn" onClick={onClose}>
+              ← Storefront
+            </button>
+            <button className="btn btn-ghost admin-exit-btn" onClick={onLogout}>
+              Sign Out
+            </button>
+          </div>
         </div>
       </aside>
 
@@ -230,14 +248,27 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
                   <tr><th>Order #</th><th>Customer</th><th>Total</th><th>Status</th></tr>
                 </thead>
                 <tbody>
-                  {dash.recentOrders.map((o) => (
-                    <tr key={o._id}>
-                      <td>#{o.orderNumber}</td>
-                      <td>{o.customerInfo?.name}</td>
-                      <td>₹{o.total}</td>
-                      <td><span className="status-pill">{o.status}</span></td>
-                    </tr>
-                  ))}
+                  {dash.recentOrders.map((o) => {
+                    const isExpanded = expandedOrderId === `rdash-${o._id}`;
+                    return (
+                      <tr key={o._id} className={`order-row ${isExpanded ? 'is-expanded' : ''}`}>
+                        <td className="order-id-cell" data-label="Order #">
+                          <button
+                            type="button"
+                            className="order-id-toggle"
+                            aria-expanded={isExpanded}
+                            onClick={() => setExpandedOrderId(isExpanded ? null : `rdash-${o._id}`)}
+                          >
+                            <span>#{o.orderNumber}</span>
+                            <span className="order-id-chevron">{isExpanded ? '▾' : '▸'}</span>
+                          </button>
+                        </td>
+                        <td className="order-detail-cell" data-label="Customer">{o.customerInfo?.name}</td>
+                        <td className="order-detail-cell" data-label="Total">₹{o.total}</td>
+                        <td className="order-detail-cell" data-label="Status"><span className="status-pill">{o.status}</span></td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -251,55 +282,72 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
                 <tr><th>Order #</th><th>Customer</th><th>Items</th><th>Total</th><th>Status</th><th>Action</th></tr>
               </thead>
               <tbody>
-                {orders.map((o) => (
-                  <tr key={o._id}>
-                    <td><strong>#{o.orderNumber}</strong></td>
-                    <td>{o.customerInfo?.name}<br /><small>{o.customerInfo?.address}</small></td>
-                    <td style={{ fontSize: 12 }}>{o.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}</td>
-                    <td><strong>₹{o.total}</strong></td>
-                    <td>
-                      <span className="status-pill">{o.status === 'Out for Delivery' ? o.deliveryStatus === 'Pending Assignment' ? 'Ready for Pickup' : o.deliveryStatus : o.status}</span>
-                      {o.status === 'Out for Delivery' && ['Pending Assignment', 'Order Accepted', 'Going to Restaurant', 'Reached Restaurant'].includes(o.deliveryStatus) && (
-                        <div style={{ marginTop: 6, fontSize: 12 }}>
-                          {o.approach && <details style={{ marginBottom: 8, '--map-height': '200px' }}>
-                            <summary style={{ cursor: 'pointer' }}>Rider approaching</summary>
-                            <div style={{ width: 'min(260px, 64vw)' }}>
-                              <Suspense fallback={<p>Loading pickup…</p>}>
-                                <Approach {...o.approach} scope={o.orderNumber} />
-                              </Suspense>
+                {orders.map((o) => {
+                  const isExpanded = expandedOrderId === `rord-${o._id}`;
+                  return (
+                    <tr key={o._id} className={`order-row ${isExpanded ? 'is-expanded' : ''}`}>
+                      <td className="order-id-cell" data-label="Order #">
+                        <button
+                          type="button"
+                          className="order-id-toggle"
+                          aria-expanded={isExpanded}
+                          onClick={() => setExpandedOrderId(isExpanded ? null : `rord-${o._id}`)}
+                        >
+                          <span>#{o.orderNumber}</span>
+                          <span className="order-id-chevron">{isExpanded ? '▾' : '▸'}</span>
+                        </button>
+                      </td>
+                      <td className="order-detail-cell" data-label="Customer">
+                        <div>{o.customerInfo?.name}<br /><small>{o.customerInfo?.address}</small></div>
+                      </td>
+                      <td className="order-detail-cell" data-label="Items" style={{ fontSize: 12 }}>{o.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}</td>
+                      <td className="order-detail-cell" data-label="Total"><strong>₹{o.total}</strong></td>
+                      <td className="order-detail-cell" data-label="Status">
+                        <div>
+                          <span className="status-pill">{o.status === 'Out for Delivery' ? o.deliveryStatus === 'Pending Assignment' ? 'Ready for Pickup' : o.deliveryStatus : o.status}</span>
+                          {o.status === 'Out for Delivery' && ['Pending Assignment', 'Order Accepted', 'Going to Restaurant', 'Reached Restaurant'].includes(o.deliveryStatus) && (
+                            <div style={{ marginTop: 6, fontSize: 12 }}>
+                              {o.approach && <details style={{ marginBottom: 8, '--map-height': '200px' }}>
+                                <summary style={{ cursor: 'pointer' }}>Rider approaching</summary>
+                                <div style={{ width: 'min(260px, 64vw)' }}>
+                                  <Suspense fallback={<p>Loading pickup…</p>}>
+                                    <Approach {...o.approach} scope={o.orderNumber} />
+                                  </Suspense>
+                                </div>
+                              </details>}
+                              {o.pickupOtp && <>Pickup OTP: <strong>{o.pickupOtp}</strong><br />Share with the rider at handoff.</>}
+                              <button
+                                type="button"
+                                className="btn btn-ghost btn-sm"
+                                style={{ display: 'block', marginTop: 6 }}
+                                onClick={async () => {
+                                  try {
+                                    await api.restaurantRefreshPickupOtp(o._id);
+                                    notify('New pickup OTP created. Share the refreshed code with the rider.');
+                                    loadTab('orders');
+                                  } catch (err) { setError(err.message); }
+                                }}
+                              >
+                                {o.pickupOtp ? 'Refresh Pickup OTP' : 'Create Pickup OTP'}
+                              </button>
                             </div>
-                          </details>}
-                          {o.pickupOtp && <>Pickup OTP: <strong>{o.pickupOtp}</strong><br />Share with the rider at handoff.</>}
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm"
-                            style={{ display: 'block', marginTop: 6 }}
-                            onClick={async () => {
-                              try {
-                                await api.restaurantRefreshPickupOtp(o._id);
-                                notify('New pickup OTP created. Share the refreshed code with the rider.');
-                                loadTab('orders');
-                              } catch (err) { setError(err.message); }
-                            }}
-                          >
-                            {o.pickupOtp ? 'Refresh Pickup OTP' : 'Create Pickup OTP'}
-                          </button>
+                          )}
                         </div>
-                      )}
-                    </td>
-                    <td style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      {o.status === 'Placed' && (
-                        <>
-                          <button className="btn btn-primary btn-sm" onClick={() => api.restaurantUpdateOrder(o._id, 'Preparing').then(() => { notify('Order accepted'); loadTab('orders'); })}>Accept & Prepare</button>
-                          <button className="btn btn-ghost btn-sm" style={{ color: 'var(--nonveg)' }} onClick={() => api.restaurantUpdateOrder(o._id, 'Cancelled').then(() => { notify('Order rejected'); loadTab('orders'); })}>Reject</button>
-                        </>
-                      )}
-                      {o.status === 'Preparing' && (
-                        <button className="btn btn-primary btn-sm" onClick={() => api.restaurantUpdateOrder(o._id, 'Out for Delivery').then(() => { notify('Ready for pickup'); loadTab('orders'); }).catch(e => setError(e.message))}>Ready for Pickup</button>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                      <td className="order-detail-cell" data-label="Action" style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                        {o.status === 'Placed' && (
+                          <>
+                            <button className="btn btn-primary btn-sm" onClick={() => api.restaurantUpdateOrder(o._id, 'Preparing').then(() => { notify('Order accepted'); loadTab('orders'); })}>Accept & Prepare</button>
+                            <button className="btn btn-ghost btn-sm" style={{ color: 'var(--nonveg)' }} onClick={() => api.restaurantUpdateOrder(o._id, 'Cancelled').then(() => { notify('Order rejected'); loadTab('orders'); })}>Reject</button>
+                          </>
+                        )}
+                        {o.status === 'Preparing' && (
+                          <button className="btn btn-primary btn-sm" onClick={() => api.restaurantUpdateOrder(o._id, 'Out for Delivery').then(() => { notify('Ready for pickup'); loadTab('orders'); }).catch(e => setError(e.message))}>Ready for Pickup</button>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -353,11 +401,11 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
                 <tbody>
                   {dishes.map((d) => (
                     <tr key={d._id}>
-                      <td><strong>{d.name}</strong></td>
-                      <td>{d.category}</td>
-                      <td>₹{d.price}</td>
-                      <td>{d.inStock ? '🟢 Yes' : '🔴 Out'}</td>
-                      <td style={{ display: 'flex', gap: 6 }}>
+                      <td data-label="Name"><strong>{d.name}</strong></td>
+                      <td data-label="Category">{d.category}</td>
+                      <td data-label="Price">₹{d.price}</td>
+                      <td data-label="Available">{d.inStock ? '🟢 Yes' : '🔴 Out'}</td>
+                      <td data-label="Actions" style={{ display: 'flex', gap: 6 }}>
                         <button className="btn btn-ghost btn-sm" onClick={() => { setEditingId(d._id); setDishForm(d); }}>Edit</button>
                         <button className="btn btn-ghost btn-sm" style={{ color: 'var(--nonveg)' }} onClick={() => api.restaurantDeleteDish(d._id).then(() => loadTab('dishes'))}>Delete</button>
                       </td>

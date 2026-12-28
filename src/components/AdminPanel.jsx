@@ -36,6 +36,8 @@ const EMPTY_DISH = {
 
 export default function AdminPanel({ onClose, onDataChanged }) {
   const [tab, setTab] = useState('dashboard');
+  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [expandedOrderId, setExpandedOrderId] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [toast, setToast] = useState('');
@@ -315,29 +317,45 @@ export default function AdminPanel({ onClose, onDataChanged }) {
     <div className="admin-shell">
       <aside className="admin-sidebar">
         <div className="admin-brand">
-          <div className="brand-mark">C</div>
-          <div>
-            <div style={{ fontWeight: 700, fontSize: 16 }}>CHEFNAVI Admin</div>
-            <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)' }}>Operations Console</div>
+          <div className="admin-brand-info">
+            <div className="brand-mark">C</div>
+            <div>
+              <div style={{ fontWeight: 700, fontSize: 16 }}>CHEFNAVI Admin</div>
+              <div style={{ fontSize: 11, color: 'rgba(255,255,255,0.6)' }}>Operations Console</div>
+            </div>
           </div>
+          <button
+            type="button"
+            className="admin-menu-toggle"
+            aria-label="Toggle navigation"
+            aria-expanded={mobileNavOpen}
+            onClick={() => setMobileNavOpen((prev) => !prev)}
+          >
+            {mobileNavOpen ? '✕' : '☰'}
+          </button>
         </div>
 
-        <nav className="admin-nav">
-          {TABS.map((t) => (
-            <button
-              key={t.id}
-              className={`admin-nav-btn ${tab === t.id ? 'active' : ''}`}
-              onClick={() => setTab(t.id)}
-            >
-              <span>{t.icon}</span>
-              <span>{t.label}</span>
-            </button>
-          ))}
-        </nav>
+        <div className={`admin-sidebar-body ${mobileNavOpen ? 'open' : ''}`}>
+          <nav className="admin-nav">
+            {TABS.map((t) => (
+              <button
+                key={t.id}
+                className={`admin-nav-btn ${tab === t.id ? 'active' : ''}`}
+                onClick={() => {
+                  setTab(t.id);
+                  setMobileNavOpen(false);
+                }}
+              >
+                <span>{t.icon}</span>
+                <span>{t.label}</span>
+              </button>
+            ))}
+          </nav>
 
-        <button className="btn btn-ghost admin-exit-btn" onClick={onClose}>
-          ← Back to Storefront
-        </button>
+          <button className="btn btn-ghost admin-exit-btn" onClick={onClose}>
+            ← Back to Storefront
+          </button>
+        </div>
       </aside>
 
       <main className="admin-main">
@@ -479,15 +497,28 @@ export default function AdminPanel({ onClose, onDataChanged }) {
                     </tr>
                   </thead>
                   <tbody>
-                    {dash.recentOrders.map((o) => (
-                      <tr key={o._id}>
-                        <td>#{o.orderNumber}</td>
-                        <td>{o.customerInfo?.name}</td>
-                        <td>₹{o.total}</td>
-                        <td>{o.paymentMethod} ({o.paymentStatus || 'Paid'})</td>
-                        <td><span className="status-pill">{o.status}</span></td>
-                      </tr>
-                    ))}
+                    {dash.recentOrders.map((o) => {
+                      const isExpanded = expandedOrderId === `dash-${o._id}`;
+                      return (
+                        <tr key={o._id} className={`order-row ${isExpanded ? 'is-expanded' : ''}`}>
+                          <td className="order-id-cell" data-label="Order #">
+                            <button
+                              type="button"
+                              className="order-id-toggle"
+                              aria-expanded={isExpanded}
+                              onClick={() => setExpandedOrderId(isExpanded ? null : `dash-${o._id}`)}
+                            >
+                              <span>#{o.orderNumber}</span>
+                              <span className="order-id-chevron">{isExpanded ? '▾' : '▸'}</span>
+                            </button>
+                          </td>
+                          <td className="order-detail-cell" data-label="Customer">{o.customerInfo?.name}</td>
+                          <td className="order-detail-cell" data-label="Total">₹{o.total}</td>
+                          <td className="order-detail-cell" data-label="Payment">{o.paymentMethod} ({o.paymentStatus || 'Paid'})</td>
+                          <td className="order-detail-cell" data-label="Status"><span className="status-pill">{o.status}</span></td>
+                        </tr>
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -598,12 +629,12 @@ export default function AdminPanel({ onClose, onDataChanged }) {
                 <tbody>
                   {dishes.map((d) => (
                     <tr key={d._id}>
-                      <td><strong>{d.name}</strong></td>
-                      <td>{d.category}</td>
-                      <td>₹{d.price}</td>
-                      <td>{d.isVeg ? '🌿 Veg' : '🍖 Non-Veg'}</td>
-                      <td>{d.inStock ? 'In Stock' : 'Out of Stock'}</td>
-                      <td style={{ display: 'flex', gap: 6 }}>
+                      <td data-label="Dish"><strong>{d.name}</strong></td>
+                      <td data-label="Category">{d.category}</td>
+                      <td data-label="Price">₹{d.price}</td>
+                      <td data-label="Type">{d.isVeg ? '🌿 Veg' : '🍖 Non-Veg'}</td>
+                      <td data-label="Stock">{d.inStock ? 'In Stock' : 'Out of Stock'}</td>
+                      <td data-label="Actions" style={{ display: 'flex', gap: 6 }}>
                         <button
                           className="btn btn-ghost btn-sm"
                           onClick={() => {
@@ -691,50 +722,63 @@ export default function AdminPanel({ onClose, onDataChanged }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {orders.map((o) => (
-                    <tr key={o._id}>
-                      <td><strong>#{o.orderNumber}</strong></td>
-                      <td>
-                        <div>{o.customerInfo?.name}</div>
-                        <small style={{ color: 'var(--ink-muted)' }}>{o.customerInfo?.phone}</small>
-                      </td>
-                      <td style={{ maxWidth: 220, fontSize: 12 }}>
-                        {o.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
-                      </td>
-                      <td><strong>₹{o.total}</strong></td>
-                      <td>
-                        <select
-                          value={o.status}
-                          onChange={(e) => handleOrderUpdate(o._id, { status: e.target.value })}
-                        >
-                          {ORDER_STATUSES.map((s) => (
-                            <option key={s} value={s}>{s}</option>
-                          ))}
-                        </select>
-                      </td>
-                      <td>
-                        <select
-                          value={o.deliveryPartner?.partnerId || riders.find(r =>
-                            r.name === o.deliveryPartner?.name && r.phone === o.deliveryPartner?.phone
-                          )?._id || ''}
-                          onChange={(e) => {
-                            const rider = riders.find((r) => r._id === e.target.value);
-                            handleOrderUpdate(o._id, {
-                              deliveryPartner: rider ? { partnerId: rider._id, name: rider.name, phone: rider.phone }
-                                : { partnerId: null, name: '', phone: '' },
-                            });
-                          }}
-                        >
-                          <option value="">Unassigned</option>
-                          {riders.map((r) => (
-                            <option key={r._id} value={r._id}>
-                              {r.name} ({r.status}) · {r.phone}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                    </tr>
-                  ))}
+                  {orders.map((o) => {
+                    const isExpanded = expandedOrderId === `ord-${o._id}`;
+                    return (
+                      <tr key={o._id} className={`order-row ${isExpanded ? 'is-expanded' : ''}`}>
+                        <td className="order-id-cell" data-label="Order #">
+                          <button
+                            type="button"
+                            className="order-id-toggle"
+                            aria-expanded={isExpanded}
+                            onClick={() => setExpandedOrderId(isExpanded ? null : `ord-${o._id}`)}
+                          >
+                            <span>#{o.orderNumber}</span>
+                            <span className="order-id-chevron">{isExpanded ? '▾' : '▸'}</span>
+                          </button>
+                        </td>
+                        <td className="order-detail-cell" data-label="Customer">
+                          <div>{o.customerInfo?.name}</div>
+                          <small style={{ color: 'var(--ink-muted)' }}>{o.customerInfo?.phone}</small>
+                        </td>
+                        <td className="order-detail-cell" data-label="Items" style={{ maxWidth: 220, fontSize: 12 }}>
+                          {o.items.map((i) => `${i.quantity}× ${i.name}`).join(', ')}
+                        </td>
+                        <td className="order-detail-cell" data-label="Total"><strong>₹{o.total}</strong></td>
+                        <td className="order-detail-cell" data-label="Status">
+                          <select
+                            value={o.status}
+                            onChange={(e) => handleOrderUpdate(o._id, { status: e.target.value })}
+                          >
+                            {ORDER_STATUSES.map((s) => (
+                              <option key={s} value={s}>{s}</option>
+                            ))}
+                          </select>
+                        </td>
+                        <td className="order-detail-cell" data-label="Assign Rider">
+                          <select
+                            value={o.deliveryPartner?.partnerId || riders.find(r =>
+                              r.name === o.deliveryPartner?.name && r.phone === o.deliveryPartner?.phone
+                            )?._id || ''}
+                            onChange={(e) => {
+                              const rider = riders.find((r) => r._id === e.target.value);
+                              handleOrderUpdate(o._id, {
+                                deliveryPartner: rider ? { partnerId: rider._id, name: rider.name, phone: rider.phone }
+                                  : { partnerId: null, name: '', phone: '' },
+                              });
+                            }}
+                          >
+                            <option value="">Unassigned</option>
+                            {riders.map((r) => (
+                              <option key={r._id} value={r._id}>
+                                {r.name} ({r.status}) · {r.phone}
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -787,24 +831,37 @@ export default function AdminPanel({ onClose, onDataChanged }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {payments.payments.map((p) => (
-                    <tr key={p._id}>
-                      <td>#{p.orderNumber}</td>
-                      <td>{p.customerName}</td>
-                      <td>{p.method}</td>
-                      <td><strong>₹{p.amount}</strong></td>
-                      <td>₹{p.tax}</td>
-                      <td>
-                        {p.paymentStatus}
-                        {['Refund Pending','Refund Failed'].includes(p.paymentStatus) &&
-                          <button className="btn btn-ghost btn-sm" onClick={() =>
-                            api.syncRefund(p._id).then(() => loadTab('payments')).catch(err => setError(err.message))}>
-                            Check refund
-                          </button>}
-                      </td>
-                      <td>{new Date(p.createdAt).toLocaleDateString()}</td>
-                    </tr>
-                  ))}
+                  {payments.payments.map((p) => {
+                    const isExpanded = expandedOrderId === `pay-${p._id}`;
+                    return (
+                      <tr key={p._id} className={`order-row ${isExpanded ? 'is-expanded' : ''}`}>
+                        <td className="order-id-cell" data-label="Order #">
+                          <button
+                            type="button"
+                            className="order-id-toggle"
+                            aria-expanded={isExpanded}
+                            onClick={() => setExpandedOrderId(isExpanded ? null : `pay-${p._id}`)}
+                          >
+                            <span>#{p.orderNumber}</span>
+                            <span className="order-id-chevron">{isExpanded ? '▾' : '▸'}</span>
+                          </button>
+                        </td>
+                        <td className="order-detail-cell" data-label="Customer">{p.customerName}</td>
+                        <td className="order-detail-cell" data-label="Method">{p.method}</td>
+                        <td className="order-detail-cell" data-label="Amount"><strong>₹{p.amount}</strong></td>
+                        <td className="order-detail-cell" data-label="Tax">₹{p.tax}</td>
+                        <td className="order-detail-cell" data-label="Status">
+                          {p.paymentStatus}
+                          {['Refund Pending','Refund Failed'].includes(p.paymentStatus) &&
+                            <button className="btn btn-ghost btn-sm" onClick={() =>
+                              api.syncRefund(p._id).then(() => loadTab('payments')).catch(err => setError(err.message))}>
+                              Check refund
+                            </button>}
+                        </td>
+                        <td className="order-detail-cell" data-label="Date">{new Date(p.createdAt).toLocaleDateString()}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -867,10 +924,10 @@ export default function AdminPanel({ onClose, onDataChanged }) {
                 <tbody>
                   {categories.map((c) => (
                     <tr key={c._id}>
-                      <td>{c.icon}</td>
-                      <td><strong>{c.name}</strong></td>
-                      <td>{c.description}</td>
-                      <td style={{ display: 'flex', gap: 6 }}>
+                      <td data-label="Icon">{c.icon}</td>
+                      <td data-label="Name"><strong>{c.name}</strong></td>
+                      <td data-label="Description">{c.description}</td>
+                      <td data-label="Actions" style={{ display: 'flex', gap: 6 }}>
                         <button
                           className="btn btn-ghost btn-sm"
                           onClick={() => {
@@ -961,12 +1018,12 @@ export default function AdminPanel({ onClose, onDataChanged }) {
                 <tbody>
                   {restaurants.map((r) => (
                     <tr key={r._id}>
-                      <td><strong>{r.branchCode}</strong></td>
-                      <td>{r.name}</td>
-                      <td>{r.address}, {r.city}</td>
-                      <td>{r.openHours}</td>
-                        <td>{!r.pickupLocation ? 'Pickup pin required' : r.isOpen ? '🟢 Open' : '🔴 Closed'}</td>
-                      <td style={{ display: 'flex', gap: 6 }}>
+                      <td data-label="Branch"><strong>{r.branchCode}</strong></td>
+                      <td data-label="Name">{r.name}</td>
+                      <td data-label="Address">{r.address}, {r.city}</td>
+                      <td data-label="Hours">{r.openHours}</td>
+                      <td data-label="Status">{!r.pickupLocation ? 'Pickup pin required' : r.isOpen ? '🟢 Open' : '🔴 Closed'}</td>
+                      <td data-label="Actions" style={{ display: 'flex', gap: 6 }}>
                         <button className="btn btn-ghost btn-sm" onClick={() => { setEditingRestId(r._id); setRestForm(r); }}>Edit</button>
                         <button className="btn btn-ghost btn-sm" style={{ color: 'var(--nonveg)' }} onClick={() => api.deleteRestaurant(r._id).then(() => loadTab('restaurants'))}>Delete</button>
                       </td>
@@ -995,12 +1052,12 @@ export default function AdminPanel({ onClose, onDataChanged }) {
               <tbody>
                 {customers.map((c) => (
                   <tr key={c.id}>
-                    <td><strong>{c.name}</strong></td>
-                    <td>{c.email}</td>
-                    <td>{c.phone || '—'}</td>
-                    <td>{c.ordersCount}</td>
-                    <td><strong>₹{c.totalSpent}</strong></td>
-                    <td>
+                    <td data-label="Name"><strong>{c.name}</strong></td>
+                    <td data-label="Email">{c.email}</td>
+                    <td data-label="Phone">{c.phone || '—'}</td>
+                    <td data-label="Orders">{c.ordersCount}</td>
+                    <td data-label="Total Spent"><strong>₹{c.totalSpent}</strong></td>
+                    <td data-label="Status">
                       <button
                         className="btn btn-ghost btn-sm"
                         onClick={() =>
@@ -1086,12 +1143,12 @@ export default function AdminPanel({ onClose, onDataChanged }) {
                 <tbody>
                   {riders.map((r) => (
                     <tr key={r._id}>
-                      <td><strong>{r.name}</strong></td>
-                      <td>{r.phone}</td>
-                      <td>{r.vehicleType} · {r.vehicleNumber}</td>
-                      <td>{r.zone}</td>
-                      <td><span className="status-pill">{r.status}</span></td>
-                      <td style={{ display: 'flex', gap: 6 }}>
+                      <td data-label="Name"><strong>{r.name}</strong></td>
+                      <td data-label="Phone">{r.phone}</td>
+                      <td data-label="Vehicle">{r.vehicleType} · {r.vehicleNumber}</td>
+                      <td data-label="Zone">{r.zone}</td>
+                      <td data-label="Status"><span className="status-pill">{r.status}</span></td>
+                      <td data-label="Actions" style={{ display: 'flex', gap: 6 }}>
                         <button className="btn btn-ghost btn-sm" onClick={() => { setEditingRiderId(r._id); setRiderForm(r); }}>Edit</button>
                         <button className="btn btn-ghost btn-sm" style={{ color: 'var(--nonveg)' }} onClick={() => api.deleteRider(r._id).then(() => loadTab('delivery'))}>Delete</button>
                       </td>
@@ -1136,12 +1193,12 @@ export default function AdminPanel({ onClose, onDataChanged }) {
                 <tbody>
                   {coupons.map((c) => (
                     <tr key={c._id}>
-                      <td><strong>{c.code}</strong></td>
-                      <td>{c.discountPercent}% (max ₹{c.maxDiscount})</td>
-                      <td>₹{c.minOrderAmount}</td>
-                      <td>{c.description}</td>
-                      <td>{c.isActive ? '🟢 Active' : '⚪ Inactive'}</td>
-                      <td style={{ display: 'flex', gap: 6 }}>
+                      <td data-label="Code"><strong>{c.code}</strong></td>
+                      <td data-label="Discount">{c.discountPercent}% (max ₹{c.maxDiscount})</td>
+                      <td data-label="Min Order">₹{c.minOrderAmount}</td>
+                      <td data-label="Description">{c.description}</td>
+                      <td data-label="Status">{c.isActive ? '🟢 Active' : '⚪ Inactive'}</td>
+                      <td data-label="Actions" style={{ display: 'flex', gap: 6 }}>
                         <button className="btn btn-ghost btn-sm" onClick={() => { setEditingCouponId(c._id); setCouponForm(c); }}>Edit</button>
                         <button className="btn btn-ghost btn-sm" style={{ color: 'var(--nonveg)' }} onClick={() => api.deleteCoupon(c._id).then(() => loadTab('coupons'))}>Delete</button>
                       </td>
