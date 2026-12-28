@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const Order = require('../models/Order');
-const { point, latLng, destinationPoint } = require('../models/GeoPoint');
+const { point, latLng, destinationPoint, distance } = require('../models/GeoPoint');
+const { pickupFor, pickupPoint } = require('./restaurantPickup');
 const { JWT_SECRET } = require('../middleware/auth');
 
 const active = { $in: ['Placed', 'Preparing', 'Out for Delivery'] };
@@ -15,7 +16,8 @@ function check(ok, message, status = 400) {
 function handler(fn) {
   return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(err => {
     if (err.code === 11000) return res.status(409).json({ message: 'This record has already been claimed.' });
-    if (err.status) return res.status(err.status).json({ message: err.message });
+    if (err.status) return res.status(err.status).json({ message: err.message,
+      code: err.code === 'PICKUP_UNAVAILABLE' ? err.code : undefined });
     if (['ValidationError', 'CastError'].includes(err.name)) return res.status(400).json({ message: 'Invalid request fields.' });
     next(err);
   });
@@ -32,7 +34,10 @@ function codeFor(order) {
 function safeOrder(order, customer = false) {
   const result = order.toObject();
   for (const field of ['deliveryOtp', 'otpNonce', 'pickupOtp', 'guestHash', 'paymentId', 'checkoutKey', 'checkoutDigest', 'gatewayOrder', 'refundId', 'pickupAttempts', 'otpAttempts', 'activeRider']) delete result[field];
-  const saved = latLng(destinationPoint(order));
+  const destination = destinationPoint(order);
+  const saved = latLng(destination);
+  const pickup = pickupPoint(order.pickupLocation);
+  if (pickup && destination) result.deliveryMeters = Math.round(distance(pickup, destination));
   if (!saved) delete result.deliveryLocation;
   result.customerLocation = saved;
   result.needsConfirmation = !saved;
@@ -79,7 +84,7 @@ function addressSnapshot(input, source = 'confirmed') {
   check(isInsideTamilNadu(location.coordinates[1], location.coordinates[0]),
     'Delivery is currently available only within Tamil Nadu.');
   const required = ['street', 'city', 'postalCode'];
-  for (const key of [...required, 'houseNumber', 'floorNumber', 'village', 'taluk', 'district', 'state', 'area', 'districtState', 'landmark', 'deliveryInstructions']) {
+  for (const key of [...required, 'houseNumber', 'floorNumber', 'buildingName', 'premise', 'subpremise', 'village', 'taluk', 'district', 'state', 'country', 'placeId', 'plusCode', 'area', 'districtState', 'landmark', 'deliveryInstructions']) {
     const value = input[key] ?? '';
     check(typeof value === 'string' && value.length <= 180 && (!required.includes(key) || value.trim()),
       'Please check ' + key + '.');
@@ -93,7 +98,7 @@ function addressSnapshot(input, source = 'confirmed') {
     ? input.selectionMethod : 'map_pin';
   location.confirmedAt = new Date();
   [location.longitude, location.latitude] = location.coordinates;
-  const lines = ['houseNumber', 'floorNumber', 'street', 'village', 'taluk', 'district', 'area', 'landmark', 'city', 'state', 'districtState'];
+  const lines = ['houseNumber', 'floorNumber', 'buildingName', 'street', 'village', 'taluk', 'district', 'area', 'landmark', 'city', 'state', 'districtState'];
   const seen = new Set();
   const parts = lines.flatMap(key => location[key].split(',')).map(p => p.replace(/\b\d{6}\b/g, code =>
     code === location.postalCode ? '' : code).replace(/[\s-]+$/, '').trim()).filter(part => {
@@ -112,11 +117,11 @@ async function changeKitchen(orderId, status, restaurant) {
   const entries = status === 'Preparing' ? [stamp('RESTAURANT_ACCEPTED'), stamp('PREPARING')] :
     [stamp(status === 'Cancelled' ? 'CANCELLED' : 'READY_FOR_PICKUP')];
   const filter = { _id: orderId, status: previous, ...(restaurant && { restaurant }) };
-  const existing = await Order.findOne(filter).populate('restaurant', 'pickupLocation geo');
+  const existing = await Order.findOne(filter).populate('restaurant', 'pickupLocation geo address city');
   check(existing, 'The order has changed or is unavailable.', 409);
   const patch = { status };
   if (status === 'Out for Delivery') {
-    const pickup = point(existing.restaurant?.geo) || point(existing.restaurant?.pickupLocation);
+    const pickup = pickupFor(existing.restaurant);
     check(pickup, 'Set the restaurant pickup entrance in Restaurant Profile first.', 409);
     patch.pickupLocation = pickup;
     patch.pickupOtp = String(crypto.randomInt(1000, 10000));

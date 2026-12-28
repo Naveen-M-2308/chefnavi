@@ -91,10 +91,16 @@ export default function App() {
   }, []);
 
   useEffect(() => {
+    if (roleView || adminOpen || location.pathname !== '/') return;
     let active = true;
     setLoading(true);
     setError('');
-    const timer = setTimeout(() => {
+    let loadingMenu = false;
+    let retry;
+    const load = () => {
+      if (loadingMenu || !active) return;
+      clearTimeout(retry);
+      loadingMenu = true;
       api
         .getDishes({
           category: category === 'All' ? '' : category,
@@ -104,21 +110,31 @@ export default function App() {
           sort,
         })
         .then((res) => {
-          if (active) setDishes(res.dishes || []);
+          if (active) {
+            setDishes(res.dishes || []);
+            if (res.dishes?.some(d => d.deliveryAvailable === false)) {
+              retry = setTimeout(() => { if (!document.hidden) load(); }, 30000);
+            }
+          }
         })
         .catch((err) => {
           if (active) setError(err.message);
         })
         .finally(() => {
+          loadingMenu = false;
           if (active) setLoading(false);
         });
-    }, 180);
+    };
+    const timer = setTimeout(load, 180);
+    window.addEventListener('focus', load);
 
     return () => {
       active = false;
       clearTimeout(timer);
+      clearTimeout(retry);
+      window.removeEventListener('focus', load);
     };
-  }, [category, search, vegOnly, spicyOnly, sort]);
+  }, [category, search, vegOnly, spicyOnly, sort, roleView, adminOpen, location.pathname]);
 
   const cartMap = useMemo(() =>  {
     const map = new Map();
@@ -698,7 +714,7 @@ export default function App() {
       {selectedDish && (
         <Suspense fallback={null}>
           <DishModal
-            dish={selectedDish}
+            dish={dishes.find(d => d._id === selectedDish._id) || selectedDish}
             onClose={() => setSelectedDish(null)}
             onAdd={addToCart}
           />

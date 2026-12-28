@@ -168,13 +168,13 @@ export default function Footer({ onNavAction }) {
             <div className="footer-map-frame">
               <iframe
                 title="CHEFNAVI Central Kitchen Map"
-                src="https://www.openstreetmap.org/export/embed.html?bbox=77.6300%2C12.9680%2C77.6520%2C12.9860&layer=mapnik&marker=12.9784%2C77.6408"
+                src="https://www.openstreetmap.org/export/embed.html?bbox=76.9420%2C11.0060%2C76.9700%2C11.0280&layer=mapnik&marker=11.0168%2C76.9558"
                 loading="lazy"
               />
             </div>
             <a
               className="footer-map-link"
-              href="https://www.openstreetmap.org/?mlat=12.9784&mlon=77.6408#map=16/12.9784/77.6408"
+              href="https://www.openstreetmap.org/?mlat=11.0168&mlon=76.9558#map=16/11.0168/76.9558"
               target="_blank"
               rel="noopener noreferrer"
             >

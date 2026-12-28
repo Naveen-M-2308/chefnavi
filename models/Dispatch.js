@@ -2,7 +2,7 @@ const mongoose = require('mongoose');
 const { Schema } = mongoose;
 const settingsSchema = new Schema({
   _id: { type: String, default: 'dispatch' },
-  radiusKm: { type: Number, default: 30, min: 0.1, max: 300 },
+  radiusKm: { type: Number, default: 0, min: 0, max: 300 },
   countdown: { type: Number, default: 30, min: 5, max: 300 },
   payout: { type: Number, default: 60, min: 0, max: 10000 },
 });

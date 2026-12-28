@@ -38,7 +38,7 @@ function changed(order, kind = 'order', previousRider) {
   if (!io) return;
   const rooms = ['admins'];
   if (order?.user) rooms.push('user:' + order.user);
-  if (order?.restaurant && kind !== 'gps') rooms.push('restaurant:' + (order.restaurant._id || order.restaurant));
+  if (order?.restaurant && (kind !== 'gps' || ['Order Accepted', 'Going to Restaurant', 'Reached Restaurant'].includes(order.deliveryStatus))) rooms.push('restaurant:' + (order.restaurant._id || order.restaurant));
   const rider = previousRider || order?.deliveryPartner?.partnerId;
   if (rider && kind !== 'gps') rooms.push('rider:' + rider);
   io.to(rooms).emit('delivery', { kind });
@@ -56,4 +56,4 @@ function changed(order, kind = 'order', previousRider) {
   }
 }
 function refreshRider(id) { io?.to('rider:' + id).emit('delivery', { kind: 'refresh' }); }
-module.exports = { disconnect: room => io?.in(room).disconnectSockets(true), attach, changed, refreshRider };
+module.exports = { connectionCount: () => io?.engine.clientsCount || 0, disconnect: room => io?.in(room).disconnectSockets(true), attach, changed, refreshRider };

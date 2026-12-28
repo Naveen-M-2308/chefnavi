@@ -1,13 +1,53 @@
 import { isPoint, prepareRoute } from './routeProgress';
 import { api } from '../api';
+import circle from '@turf/circle';
+import { point as turfPoint } from '@turf/helpers';
 
-// Use public demo services only on the loopback site. Published
-// sites can configure their own servers or use Google Maps.
-const local = ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname);
-const router = import.meta.env.VITE_VALHALLA_URL || (local ? 'https://valhalla1.openstreetmap.de/route' : '');
-export const openMaps = import.meta.env.VITE_MAP_PROVIDER === 'open' ||
-  (local && import.meta.env.VITE_MAP_PROVIDER !== 'google');
+// Default to the zero-budget OpenStreetMap + MapLibre + Nominatim + OSRM stack.
+// Set VITE_MAP_PROVIDER=google to switch back to Google Maps if configured later.
+const router = import.meta.env.VITE_VALHALLA_URL || '';
+export const mapProvider = import.meta.env.VITE_MAP_PROVIDER || 'open';
+export const openMaps = mapProvider !== 'google';
 export const tileUrl = import.meta.env.VITE_TILE_URL || 'https://tile.openstreetmap.org/{z}/{x}/{y}.png';
+export const vectorStyleUrl = import.meta.env.VITE_MAPLIBRE_STYLE_URL || 'https://tiles.openfreemap.org/styles/liberty';
+
+export const TAMIL_NADU_BOUNDS = { minLat: 8.0, maxLat: 13.65, minLng: 76.2, maxLng: 80.4 };
+export function isWithinTamilNadu(lat, lng) {
+  return Number.isFinite(lat) && Number.isFinite(lng) &&
+    lat >= TAMIL_NADU_BOUNDS.minLat && lat <= TAMIL_NADU_BOUNDS.maxLat &&
+    lng >= TAMIL_NADU_BOUNDS.minLng && lng <= TAMIL_NADU_BOUNDS.maxLng;
+}
+
+export function accuracyCircleGeoJson(lat, lng, accuracyMeters) {
+  const radiusKm = Math.max(0.015, Math.min(2, (accuracyMeters || 50) / 1000));
+  return circle(turfPoint([lng, lat]), radiusKm, { steps: 48, units: 'kilometers' });
+}
+
+export function buildUrbanRasterStyle() {
+  return {
+    version: 8,
+    sources: {
+      osm: {
+        type: 'raster',
+        tiles: [tileUrl],
+        tileSize: 256,
+        attribution: '© OpenStreetMap contributors',
+      },
+    },
+    layers: [{ id: 'osm-tiles', type: 'raster', source: 'osm', minzoom: 0, maxzoom: 19 }],
+  };
+}
+
+export function ensureUrbanPoiLayers(map) {
+  const zoomRanges = { poi_r1: 13.5, poi_r7: 14.5, poi_r20: 15.5 };
+  for (const id of ['poi_r1', 'poi_r7', 'poi_r20', 'poi_transit']) {
+    if (!map.getLayer(id)) continue;
+    try {
+      map.setLayoutProperty(id, 'visibility', 'visible');
+      if (zoomRanges[id]) map.setLayerZoomRange(id, zoomRanges[id], 24);
+    } catch { /* ignore style transition errors */ }
+  }
+}
 
 const profiles = { TWO_WHEELER: 'motor_scooter', DRIVING: 'auto', WALKING: 'pedestrian' };
 const maneuvers = {
@@ -64,7 +104,7 @@ function readTrip(trip) {
   });
   return prepareRoute({
     path, legs, durationMillis: trip.summary.time * 1000, distanceMeters: trip.summary.length * 1000,
-    warnings: ['Valhalla · Estimated times exclude live traffic.'],
+    warnings: ['OpenStreetMap · Estimated times exclude live traffic.'],
   });
 }
 

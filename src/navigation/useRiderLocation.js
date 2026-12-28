@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
+import { useWakeLock } from '../tracking/useWakeLock';
 import { api } from '../api';
 import { isPoint, meters } from './routeProgress';
 
 const blocked = 'GPS blocked. Allow location access and retry.';
 const unavailable = 'GPS unavailable. Your device could not determine its location.';
 const stale = 'Location is out of date. Check your device clock and retry.';
+const timedOut = 'GPS timed out. Move outdoors and retry.';
 
 // Match the rider API. A desktop can report a location with several kilometres
 // of uncertainty, even when the browser has permission to read it.
@@ -12,11 +14,12 @@ export function checkPosition({ coords, timestamp }) {
   if (!coords || !isPoint({ lat: coords.latitude, lng: coords.longitude })) return unavailable;
   if (!Number.isFinite(timestamp) || Math.abs(Date.now() - timestamp) >= 55000) return stale;
   if (!Number.isFinite(coords.accuracy) || coords.accuracy < 0) return unavailable;
-  if (coords.accuracy > 500) return 'Location accuracy ±' + Math.ceil(coords.accuracy) + ' m. Need 500 m or better.';
+  if (coords.accuracy > 75) return 'Location accuracy ±' + Math.ceil(coords.accuracy) + ' m. Need 75 m or better.';
   return '';
 }
 
-export function useRiderLocation(online, onMove, orderId) {
+export function useRiderLocation(online, onMove, orderId, paused = false) {
+  useWakeLock(Boolean(online && orderId));
   const [point, setPoint] = useState(null);
   const [gpsError, setGpsError] = useState('');
   const [syncError, setSyncError] = useState('');
@@ -32,6 +35,12 @@ export function useRiderLocation(online, onMove, orderId) {
   }
 
   useEffect(() => {
+    if (paused) {
+      latest.current = null;
+      setPoint(null);
+      setGpsError('');
+      return;
+    }
     let disposed = false;
     let watcher, timer, expires;
     let pending = false;
@@ -42,6 +51,13 @@ export function useRiderLocation(online, onMove, orderId) {
 
     function fail(message) {
       if (disposed) return;
+      // A stationary watcher may time out while the last precise fix is
+      // still valid. Keep its original expiry, never renew its timestamp.
+      if (online && message === timedOut && latest.current && Date.now() - latest.current.timestamp < 55000) {
+        clearTimeout(expires);
+        expires = setTimeout(() => fail(stale), Math.max(0, latest.current.timestamp + 55000 - Date.now()));
+        return;
+      }
       clearTimeout(expires);
       latest.current = null;
       setPoint(null);
@@ -70,7 +86,7 @@ export function useRiderLocation(online, onMove, orderId) {
         fail(blocked);
         return blocked;
       }
-      return err?.code === 3 ? 'GPS timed out. Move outdoors and retry.' : unavailable;
+      return err?.code === 3 ? timedOut : unavailable;
     }
 
     // Try the device's standard location provider when high accuracy fails.
@@ -105,13 +121,13 @@ export function useRiderLocation(online, onMove, orderId) {
         else receive(pos);
       }, err => { if (!disposed) recover(handleError(err)); }, options);
       timer = setInterval(() => {
-        if (!latest.current || Date.now() - latest.current.timestamp > 25000) locate();
+        if (!latest.current || Date.now() - latest.current.timestamp > 14000) locate();
       }, 15000);
     } else {
       locate();
     }
     function resume() {
-      if (document.visibilityState === 'visible' && (!latest.current || Date.now() - latest.current.timestamp > 25000)) locate();
+      if (document.visibilityState === 'visible' && (!latest.current || Date.now() - latest.current.timestamp > 14000)) locate();
     }
     document.addEventListener('visibilitychange', resume);
     return () => {
@@ -121,18 +137,21 @@ export function useRiderLocation(online, onMove, orderId) {
       document.removeEventListener('visibilitychange', resume);
       if (watcher != null) gps.clearWatch(watcher);
     };
-  }, [online, attempt]);
+  }, [online, attempt, paused]);
 
   useEffect(() => {
     setSyncError('');
-    if (!online || !point || gpsError) return;
+    if (paused || !online || !point || gpsError) return;
     let disposed = false;
     let pending = false;
-    let sent;
+    let sent, lastAttempt = 0;
     let searched;
     async function publish() {
       const fix = latest.current;
       if (pending || !fix || fix === sent || Date.now() - fix.timestamp > 60000) return;
+      const moving = fix.speed > 5 / 3.6 || (sent && meters(sent, fix) >= 10);
+      if (Date.now() - lastAttempt < (moving || !sent ? 3000 : 15000)) return;
+      lastAttempt = Date.now();
       pending = true;
       try {
         await api.riderFix(fix);
@@ -148,8 +167,8 @@ export function useRiderLocation(online, onMove, orderId) {
       } finally { pending = false; }
     }
     publish();
-    const timer = setInterval(publish, 5000);
+    const timer = setInterval(publish, 1000);
     return () => { disposed = true; clearInterval(timer); };
-  }, [online, Boolean(point), gpsError, orderId]);
+  }, [online, Boolean(point), gpsError, orderId, paused]);
   return { point, gpsError, syncError, retry };
 }

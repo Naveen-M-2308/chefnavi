@@ -14,8 +14,8 @@ const { authLimiter, validateObjectId } = require('../middleware/security');
 
 router.post('/quote', optionalAuth, handler(async (req, res) => {
   check(!req.user || req.user.role === 'customer', 'Only customers can request a cart total.', 403);
-  const { subtotal, discount, total } = await checkout(req.body, true);
-  res.json({ subtotal, discount, total });
+  const { subtotal, discount, total, deliveryMeters } = await checkout(req.body, true);
+  res.json({ subtotal, discount, total, deliveryMeters });
 }));
 
 router.post('/', optionalAuth, handler(async (req, res) => {
@@ -40,7 +40,14 @@ router.get('/track/:orderNumber', optionalAuth, handler(async (req, res) => {
   const order = await Order.findOne({ orderNumber: req.params.orderNumber.trim().replace(/^#/, '').toUpperCase() })
     .select('+otpNonce +guestHash').populate('restaurant', 'name address city phone');
   requireOwner(req, order);
-  res.json({ order: safeOrder(order, req.user?.role !== 'admin') });
+  const view = safeOrder(order, req.user?.role !== 'admin');
+  if (order.deliveryPartner?.partnerId && (order.status === 'Delivered' || view.riderLocation && order.status === 'Out for Delivery')) {
+    view.trail = (await require('../models/Breadcrumb').find({
+      order: order._id, rider: order.deliveryPartner.partnerId, phase: 'delivery',
+      at: { $gt: new Date(Date.now() - 86400000) },
+    }).select('lat lng at speedKmh heading phase -_id').sort({ at: -1 }).limit(2000).lean()).reverse();
+  }
+  res.json({ order: view });
 }));
 
 router.patch('/:id/destination', optionalAuth, validateObjectId, handler(async (req, res) => {

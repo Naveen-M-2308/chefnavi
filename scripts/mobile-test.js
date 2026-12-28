@@ -94,7 +94,7 @@ async function main() {
     res.set({ 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer', 'X-Frame-Options': 'DENY',
       'Permissions-Policy': 'geolocation=(self), camera=(), microphone=()',
       'X-Content-Type-Options': 'nosniff',
-      'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self' wss://"+ (req.headers.host || 'localhost') +" https://valhalla1.openstreetmap.de; base-uri 'none'; frame-ancestors 'none'" });
+      'Content-Security-Policy': "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://tile.openstreetmap.org; connect-src 'self' wss://"+ (req.headers.host || 'localhost') +" https://valhalla1.openstreetmap.de https://tiles.openfreemap.org https://tile.openstreetmap.org; worker-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'" });
     if (!trusted(req)) return res.sendStatus(404);
     next();
   });

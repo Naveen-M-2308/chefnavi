@@ -9,6 +9,7 @@ const restaurantSchema = new mongoose.Schema(
     pickupLocation: {
       lat: { type: Number, min: -90, max: 90, default: null },
       lng: { type: Number, min: -180, max: 180, default: null },
+      formattedAddress: { type: String, trim: true, maxlength: 500 },
     },
     geo: pointSchema(),
     city: { type: String, default: '', trim: true },

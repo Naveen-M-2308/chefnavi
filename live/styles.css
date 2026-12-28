@@ -1,0 +1,49 @@
+*{box-sizing:border-box}
+body{background:#f7f7f4;font:16px/1.45 "Segoe UI",system-ui,sans-serif;color:#192333}
+.live-console{min-height:100vh;--red:#c63d11;--green:#067057;--line:#e4e5e4;--muted:#596678;--map-height:350px}
+.live-console.dark{background:#0c1a2a;color:#f6f8fc;--muted:#bdcfdf;--line:#30465d;--map-height:470px}
+button,input,textarea,select{font:inherit;color:inherit}
+button,select{cursor:pointer}button:disabled{opacity:.52;cursor:default}button{border:none;background:none}
+a{color:var(--red);text-decoration:none;font-weight:600}a:hover{text-decoration:underline}
+svg{vertical-align:middle;flex-shrink:0}button:focus-visible,a:focus-visible,input:focus,textarea:focus,select:focus{outline:3px solid #76b5ff;outline-offset:2px}
+h1,h2,h3,p{margin:0}h1{font-size:clamp(31px,4vw,48px);line-height:1.1;letter-spacing:-1.8px;font-weight:740}
+h2{font-size:25px;letter-spacing:-.6px;line-height:1.25}h3{font-size:19px;line-height:1.22;letter-spacing:-.35px}
+p{color:var(--muted);margin:8px 0 15px;overflow-wrap:anywhere}small{display:block;font-size:13px;color:var(--muted);margin:8px 0}
+input,textarea,select{border:1px solid #cdd2d7;padding:10px 12px;border-radius:10px;min-width:0;max-width:100%;background:white}
+textarea{resize:vertical;width:100%;min-height:76px}label{font-size:14px;font-weight:600}label input{display:block;font-size:16px;margin-top:6px;width:100%}
+.top,.mast,nav,.towns,.line,.view-heading,.counter,.cost,.primary,.outline,.code,.controls,.add,.location form,.location form button{display:flex;align-items:center}
+.top{min-height:74px;justify-content:space-between;padding:0 max(5%,calc((100vw - 1200px)/2));background:white;border-bottom:1px solid var(--line)}
+.dark .top{background:#112236}.mast{gap:10px}.mast b{color:#e34a16;font-size:22px;letter-spacing:-1px}.mast svg{font-size:29px}.mast span{font-size:12px;padding:3px 9px;border-radius:12px;background:#fff1e6;color:#a23710;font-weight:650}
+nav{gap:25px}nav a{color:inherit;font-size:15px;display:block;padding:23px 2px 19px;border-bottom:3px solid transparent}nav a[aria-current]{color:#d44716;border-bottom-color:currentColor}.dark nav a[aria-current]{color:#ff9366}
+main{width:min(90%,1200px);margin:auto;padding:40px 0 70px}
+.store,.order-view{display:grid;grid-template-columns:minmax(0,1fr) minmax(315px,36%);gap:clamp(22px,4vw,60px);align-items:start}
+.towns{gap:7px;flex-wrap:wrap;margin-bottom:19px}.towns button{color:#516071;padding:8px 12px;border-radius:30px;font-size:14px;font-weight:600}
+.towns button[aria-pressed=true]{background:#192333;color:white}.towns svg{margin-right:4px}
+.detail{font-size:15px;margin:12px 0 24px}.detail svg{color:var(--green);margin-right:4px;font-size:19px}
+.menu{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:25px 21px}
+.menu img{width:100%;height:clamp(145px,14vw,190px);display:block;object-fit:cover;border-radius:16px;background:#e6dfd5;margin-bottom:13px}
+.menu p{font-size:14px;margin:5px 0 11px}.menu article,.menu article>div{display:flex;flex-direction:column}.menu article>div{flex:1}
+.cost,.line,.view-heading,.code{justify-content:space-between;gap:10px}.cost{margin-top:auto}.cost strong{font-size:17px}
+.counter,.add{border:1px solid #9fc9bb;color:var(--green);background:#fff;border-radius:10px;font-weight:700;height:38px;justify-content:space-around;min-width:105px}
+.counter button{padding:7px 11px}.add:hover,.outline:hover{background:#ebf8f1}
+.paper{background:white;border-radius:20px;box-shadow:0 4px 24px #15274209;border:1px solid var(--line);padding:clamp(18px,2.2vw,30px);min-width:0}
+.checkout{--map-height:242px}.checkout h2{margin-bottom:16px}.line{padding:9px 0;font-size:15px}.location{border-top:1px solid var(--line);margin-top:15px;padding-top:19px}
+.location form,.controls{gap:8px;margin:13px 0}.location form input{width:100%;flex:1}.location form button{background:#e9f3ff;color:#075996;border-radius:10px;padding:12px;font-size:20px}
+.result{border-bottom:1px solid var(--line);text-align:left;padding:12px;width:100%;font-size:14px}.result:hover{background:#edf6ff}
+.pin-choice{font-size:13px;color:var(--green);font-weight:600;text-decoration:underline;text-underline-offset:3px;padding:5px 0}
+.primary,.outline{width:100%;justify-content:center;gap:8px;margin-top:14px;border-radius:11px;min-height:48px;background:var(--red);color:white;font-size:16px;font-weight:650;padding:11px 15px}.primary:not(:disabled):hover{background:#ae330b}
+.outline{border:1px solid var(--green);background:white;color:var(--green)}.checkout>small{text-align:center;margin-bottom:0}.controls .primary{margin:0}.controls select{height:48px}
+.queue{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,315px),1fr));gap:20px;align-items:start;--map-height:220px}.queue .line{border-top:1px solid var(--line)}.queue strong{font-size:14px;color:var(--green)}
+.code{font-size:16px;color:#095f49;background:#e5f7ef;padding:12px 16px;border-radius:12px;margin:16px 0}.code b{font-variant-numeric:tabular-nums;letter-spacing:4px;font-size:24px}
+.view-heading{margin-bottom:27px;flex-wrap:wrap}.view-heading h1{font-size:35px}.ride h2{margin-bottom:15px}.ride h2 svg{color:var(--green);margin-right:8px}
+.destination{display:flex;align-items:flex-start;gap:6px;margin:15px 0;font-size:15px;color:#233145}.destination svg{color:var(--red);font-size:21px}
+.eta{font-size:18px;color:var(--green);font-weight:650}.problem{color:#b22c12;background:#fff0e9;padding:11px;border-radius:10px}
+.fleet-line{color:inherit;display:grid;grid-template-columns:1fr 1fr 1fr auto;padding:17px 0;gap:10px;border-bottom:1px solid var(--line)}
+@media(max-width:800px){
+  .top{flex-direction:column;min-height:auto;padding:12px 4% 0;gap:6px}.mast b{font-size:19px}nav{width:100%;gap:4px;justify-content:space-between}nav a{font-size:14px;padding:10px 2px}
+  main{width:92%;padding-top:23px}.store,.order-view{grid-template-columns:100%;gap:22px}.menu{grid-template-columns:1fr;gap:14px}
+  .menu article{flex-direction:row;gap:13px;align-items:center;border-top:1px solid var(--line);padding-top:15px}.menu img{width:32%;height:119px;margin:0}
+  .menu p{font-size:13px}.towns{gap:2px}.towns button{font-size:13px;padding:7px 8px}.towns svg{display:none}
+  h3{font-size:17px}.view-heading h1{font-size:29px}.view-heading select{width:100%}.view-heading{margin-bottom:16px}
+  .counter,.add{min-width:90px}.fleet-line{grid-template-columns:1fr 1fr}.ride{--map-height:285px}
+}

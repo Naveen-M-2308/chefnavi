@@ -42,12 +42,13 @@ export default function DishModal({ dish, onClose, onAdd }) {
             </div>
             <button
               className="btn btn-primary"
+              disabled={dish.deliveryAvailable === false}
               onClick={() => {
                 onAdd(dish);
                 onClose();
               }}
             >
-              Add to Basket · ₹{dish.price}
+              {dish.deliveryAvailable === false ? 'Unavailable for delivery' : `Add to Basket · ₹${dish.price}`}
             </button>
           </div>
         </div>

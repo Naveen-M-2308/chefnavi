@@ -1,5 +1,5 @@
 const express = require('express');
-const bcrypt = require('bcryptjs');
+const { hashPassword } = require('../services/crypto');
 const crypto = require('crypto');
 const rateLimit = require('express-rate-limit');
 const Partner = require('../models/DeliveryPartner');
@@ -33,7 +33,7 @@ router.post('/register', authLimiter, handler(async (req, res) => {
   check(verification, 'Verify your email before registering.', 403);
   const partner = new Partner({ name, phone, vehicleNumber, vehicleType, drivingLicence, profileImage,
     zone: clean(req.body.zone), status: 'Offline' });
-  const user = new User({ name, phone, email, role: 'delivery', passwordHash: await bcrypt.hash(password, 12),
+  const user = new User({ name, phone, email, role: 'delivery', passwordHash: await hashPassword(password),
     deliveryPartnerId: partner._id, partnerApproved: false });
   partner.user = user._id;
   await partner.validate();
@@ -44,7 +44,7 @@ router.post('/register', authLimiter, handler(async (req, res) => {
 }));
 
 router.post('/login', authLimiter, handler(async (req, res) => {
-  const user = await User.findOne({ email: clean(req.body.email).toLowerCase(), role: 'delivery' });
+  const user = await User.findOne({ email: clean(req.body.email).toLowerCase(), role: 'delivery' }).select('+passwordHash');
   check(user && await user.comparePassword(cleanPassword(req.body.password)), 'Invalid email or password.', 401);
   check(user.isActive && user.partnerApproved && user.deliveryPartnerId, 'Rider approval is required. Contact support if rejected.', 403);
   return sendSession(req, res, user);
@@ -95,44 +95,83 @@ router.put('/me/profile', handler(async (req, res) => {
   res.json({ partner });
 }));
 
-function validFix(input) {
+function validFix(input, rider) {
+  const previous = rider.locationSource !== 'manual' && rider.lastFix && rider.geo ?
+    { ...latLng(rider.geo), timestamp: +rider.lastFix, heading: rider.heading } : null;
   const geo = point(input);
-  check(geo && Number.isFinite(geo.accuracy) && geo.accuracy <= 500, 'GPS unavailable or inaccurate. Move into an open area and retry.');
-  const time = Number(input.timestamp);
-  check(Number.isFinite(time) && Math.abs(Date.now() - time) < 60000, 'Get a recent GPS fix and check the device clock.');
-  return { geo, location: latLng(geo), lastFix: new Date(time) };
+  check(geo, 'Invalid GPS location.');
+  const location = latLng(geo);
+  const { heading, speedKmh, timestamp } = require('../services/telemetry').validateFix({ ...input, ...location }, previous);
+  return { geo, location, lastFix: new Date(timestamp), heading, speedKmh, locationSource: 'gps' };
+}
+// A pin is an explicit routing origin. It is never a GPS sample, a breadcrumb,
+// an arrival event or evidence of distance travelled.
+function manualPosition({ lat, lng }) {
+  const geo = point({ lat, lng });
+  check(geo, 'Pin your current location on the map.');
+  return { geo, location: latLng(geo), locationSource: 'manual', lastFix: new Date(), heading: null, speedKmh: null };
 }
 router.patch('/me/status', handler(async (req, res) => {
   const { online } = req.body;
   check(typeof online === 'boolean', 'Select online or offline.');
   const busy = await Order.exists({ ...own(req), status: active });
   check(!busy || online, 'Complete or release your delivery before going offline.', 409);
-  const update = online ? { status: busy ? 'On Delivery' : 'Available', ...validFix(req.body) } :
-    { $set: { status: 'Offline' }, $unset: { geo: 1, location: 1, lastFix: 1 } };
-  const partner = await Partner.findByIdAndUpdate(req.rider._id, update, { returnDocument: 'after', runValidators: true });
-  changed(null, 'gps');
+  const manual = online && req.body.source === 'manual';
+  const update = online ? { status: busy ? 'On Delivery' : 'Available',
+    ...(manual ? manualPosition(req.body) : validFix(req.body, req.rider)) } :
+    { $set: { status: 'Offline' }, $unset: { geo: 1, location: 1, locationSource: 1, lastFix: 1, heading: 1, speedKmh: 1 } };
+  const partner = await Partner.findOneAndUpdate({ _id: req.rider._id,
+    ...(online ? { lastFix: req.rider.lastFix ?? null } : {}) }, update, { returnDocument: 'after', runValidators: true });
+  check(partner, 'Location changed. Retry.', 409);
+  const cleared = manual && busy ? await Order.findOneAndUpdate({
+    ...own(req), status: active, 'riderLocation.updatedAt': { $lte: partner.lastFix },
+  }, { $unset: { riderLocation: 1 } }) : null;
+  changed(cleared, 'gps');
   res.json({ partner });
 }));
 
 router.patch(['/me/location', '/me/orders/:id/location'], handler(async (req, res) => {
   check(req.rider.status !== 'Offline', 'Go online to share GPS.', 409);
-  const fix = validFix(req.body);
+  check(req.body.source !== 'manual', 'Use the manual pin action to change your starting point.');
+  check(req.rider.locationSource !== 'manual' || req.body.timestamp > +req.rider.lastFix,
+    'Waiting for a new GPS reading.', 409);
+  const fix = validFix(req.body, req.rider);
   const filter = { ...own(req), status: active };
   if (req.params.id) filter._id = req.params.id;
   const order = await Order.findOne(filter);
   if (req.params.id) check(order, 'No active assignment.', 404);
   const previous = await Partner.findOneAndUpdate({ _id: req.rider._id, status: { $ne: 'Offline' },
-    $or: [{ lastFix: null }, { lastFix: { $lte: fix.lastFix } }] }, { $set: fix });
+    lastFix: req.rider.lastFix ?? null }, { $set: fix });
   check(previous, 'Outdated GPS fix. Retry.', 409);
-  if (order) {
+  let event;
+  const pickup = ['Order Accepted', 'Going to Restaurant', 'Reached Restaurant'].includes(order?.deliveryStatus);
+  const delivery = liveStages.includes(order?.deliveryStatus);
+  if (order && (pickup || delivery)) {
     const dt = (fix.lastFix - previous.lastFix) / 1000;
     const diff = previous.geo ? distance(previous.geo, fix.geo) : 0;
-    const moved = dt > 0 && dt < 120 && diff >= Math.max(5, fix.geo.accuracy / 2) && diff / dt < 55;
-    const update = { $inc: { travelledMeters: moved ? diff : 0 } };
-    if (liveStages.includes(order.deliveryStatus)) update.$set = { riderLocation: { ...fix.location, updatedAt: fix.lastFix } };
-    await Order.updateOne({ ...filter, _id: order._id, deliveryStatus: order.deliveryStatus }, update);
-  }
-  changed(order && liveStages.includes(order.deliveryStatus) ? order : null, 'gps');
+    const moved = previous.locationSource !== 'manual' && dt > 0 && dt < 120 && diff >= Math.max(5, fix.geo.accuracy / 2);
+    const sample = { ...fix.location, heading: fix.heading, speedKmh: fix.speedKmh, accuracy: fix.geo.accuracy };
+    const update = { $inc: { travelledMeters: moved ? diff : 0 },
+      $set: { riderLocation: { ...sample, updatedAt: fix.lastFix } } };
+    const guard = { ...filter, _id: order._id, deliveryStatus: order.deliveryStatus,
+      $or: [{ 'riderLocation.updatedAt': null }, { 'riderLocation.updatedAt': { $lt: fix.lastFix } }] };
+    const target = pickup ? point(order.pickupLocation) : destinationPoint(order);
+    const meters = target ? distance(target, fix.geo) : Infinity;
+    if (order.deliveryStatus === 'Going to Restaurant' && meters <= 95) {
+      update.$set.deliveryStatus = 'Reached Restaurant';
+      event = 'ARRIVED_AT_RESTAURANT';
+    } else if (order.deliveryStatus === 'On the Way' && meters <= 180 && !order.timeline.some(e => e.stage === 'ARRIVING')) {
+      event = 'ARRIVING';
+      guard['timeline.stage'] = { $ne: event };
+    }
+    if (event) update.$push = { timeline: stamp(event) };
+    const saved = await Order.updateOne(guard, update);
+    if (saved.matchedCount) {
+      await require('../models/Breadcrumb').create({ order: order._id, rider: req.rider._id,
+        at: fix.lastFix, phase: pickup ? 'pickup' : 'delivery', ...sample });
+      changed(order, event ? 'order' : 'gps');
+    }
+  } else changed(null, 'gps');
   res.json({ updatedAt: fix.lastFix });
 }));
 
@@ -249,6 +288,7 @@ router.patch('/me/orders/:id', validateObjectId, otpLimit, handler(async (req, r
       check(false, 'Incorrect OTP for #' + current.orderNumber + '. Confirm with the ' + who + '.');
     }
     update.$unset = { [key]: 1 };
+    if (pickup) update.$unset.riderLocation = 1;
     if (!pickup) patch.otpVerifiedAt = new Date();
   }
   if (next === 'On the Way') {

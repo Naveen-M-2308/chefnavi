@@ -19,7 +19,7 @@ async function request(method, url, data, params, headers) {
       window.dispatchEvent(new Event('session-expired'));
     }
     const msg = err.response?.data?.message || err.message || 'Request failed';
-    throw new Error(msg);
+    throw Object.assign(new Error(msg), { code: err.response?.data?.code });
   }
 }
 
@@ -65,6 +65,7 @@ export const api = {
     { deliveryLocation }, undefined, guestHeaders(order.orderNumber)),
   newDeliveryCode: order => request('POST', '/orders/' + order._id + '/otp', {}, undefined, guestHeaders(order.orderNumber)),
   lookup: params => request('POST', '/maps/search', params),
+  nearbyPois: bbox => request('POST', '/maps/pois', bbox),
   calculateRoute: (params, orderNumber) => request('POST', '/maps/route', { ...params, orderNumber },
     undefined, orderNumber ? guestHeaders(orderNumber) : {}),
   cancelMyOrder: (id) => request('PATCH', `/customer/orders/${id}/cancel`),

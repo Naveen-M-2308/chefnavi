@@ -1,8 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { api } from '../api';
 import { PinMap, ConfirmAddress } from './LocationPicker';
 import { useDeliveryEvents } from '../useDeliveryEvents';
 import { distanceLabel } from '../navigation/routeProgress';
+
+const Fleet = lazy(() => import('../tracking/Trip').then(m => ({ default: m.Fleet })));
 
 export default function DispatchPanel({ refresh }) {
   const [data, setData] = useState(null);
@@ -20,7 +22,12 @@ export default function DispatchPanel({ refresh }) {
       setConfig(old => old || state.config);
     } catch (err) { setMessage(err.message); }
   }
-  useDeliveryEvents(load);
+  const lastGps = useRef(0);
+  useDeliveryEvents(({ kind }) => {
+    if (kind === 'gps' && Date.now() - lastGps.current < 5000) return;
+    lastGps.current = Date.now();
+    load();
+  });
   useEffect(() => {
     load();
     const timer = setInterval(load, 25000);
@@ -40,13 +47,18 @@ export default function DispatchPanel({ refresh }) {
   return (
     <section className="admin-card" style={{ marginBottom: 18 }}>
       <h3>Dispatch and monitoring</h3>
+      <Suspense fallback={<p>Loading rider map…</p>}>
+        <Fleet active={data.orders.length} cache={data.cache} sockets={data.sockets} pings={data.pings || []}
+          riders={data.riders.filter(r => r.approved && Number.isFinite(r.location?.lat) && Number.isFinite(r.location?.lng))
+            .map(r => ({ id: r._id, name: r.name, heading: r.heading, ...r.location }))} />
+      </Suspense>
       {message && <p role="status" className="rider-alert">{message}</p>}
       <form className="admin-form-grid" onSubmit={event => {
         event.preventDefault();
         run(() => api.configure(config), 'Settings saved for new offers.');
       }}>
-        {Object.entries({ radiusKm: 'Pickup radius (km)', countdown: 'Offer time (s)', payout: 'Payout (₹)' }).map(([key,label]) =>
-          <label key={key}>{label}<br /><input type="number" required min={key === 'radiusKm' ? 0.1 : key === 'countdown' ? 5 : 0}
+        {Object.entries({ radiusKm: 'Pickup radius (km, 0 = all)', countdown: 'Offer time (s)', payout: 'Payout (₹)' }).map(([key,label]) =>
+          <label key={key}>{label}<br /><input type="number" required min={key === 'radiusKm' ? 0 : key === 'countdown' ? 5 : 0}
             step={key === 'radiusKm' ? 0.1 : 1} value={config[key]} onChange={e => setConfig({ ...config, [key]: Number(e.target.value) })} /></label>)}
         <button className="btn btn-primary">Save settings</button>
       </form>
@@ -57,7 +69,7 @@ export default function DispatchPanel({ refresh }) {
           <tbody>{data.riders.map(r => <tr key={r._id}>
             <td>{r.name}</td>
             <td>{!r.approved ? 'Not approved' : r.status === 'Offline' ? 'Offline' :
-              !r.lastFix || Date.now() - Date.parse(r.lastFix) > 90000 ? 'Stale GPS' : r.status}</td>
+              !r.geo ? 'Location expired' : r.locationSource === 'manual' ? r.status + ' · Manual pin' : r.status}</td>
             <td>{r.stats.todayCount}</td><td>{r.stats.distanceKm.toFixed(1)}</td>
             <td>{r.stats.acceptanceRate == null ? '—' : r.stats.acceptanceRate + '%'}</td>
             <td>₹{r.earnings}</td>
@@ -74,7 +86,7 @@ export default function DispatchPanel({ refresh }) {
         </table>
       </div>
       {rider && rider.status !== 'Offline' && <>
-        <p>{rider.name} · GPS at {new Date(rider.lastFix).toLocaleString()}</p>
+        <p>{rider.name} · {rider.locationSource === 'manual' ? 'Manual pin' : 'GPS'} at {new Date(rider.lastFix).toLocaleString()}</p>
         <PinMap fix={rider.location} accuracy={rider.geo?.accuracy} label={rider.name} />
       </>}
       <h4 style={{ marginTop: 20 }}>Active orders · {data.orders.length}</h4>

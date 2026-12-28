@@ -10,7 +10,10 @@ const deliveryPartnerSchema = new mongoose.Schema(
     zone: { type: String, default: '' },
     drivingLicence: { type: String, trim: true, maxlength: 40 },
     geo: pointSchema(),
+    locationSource: { type: String, enum: ['gps', 'manual'] },
     lastFix: Date,
+    heading: Number,
+    speedKmh: Number,
     adjustments: [{ amount: Number, reason: String, admin: mongoose.Schema.Types.ObjectId, at: Date }],
     address: { type: String, default: '' },
     location: {

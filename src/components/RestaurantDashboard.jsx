@@ -1,7 +1,9 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState, useRef } from 'react';
 import { api } from '../api';
 import { useDeliveryEvents } from '../useDeliveryEvents';
-import LocationPicker from './LocationPicker';
+import PickupEntrance, { profileFields } from './PickupEntrance';
+
+const Approach = lazy(() => import('../tracking/Trip').then(m => ({ default: m.TripMap })));
 
 const TABS = [
   { id: 'dashboard', label: 'Dashboard', icon: '📊' },
@@ -16,8 +18,7 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
   const [dishes, setDishes] = useState([]);
   const [orders, setOrders] = useState([]);
   const [profile, setProfile] = useState(null);
-  const [showLocationPicker, setShowLocationPicker] = useState(false);
-  const [locDetails, setLocDetails] = useState({});
+  const loadVersion = useRef(0);
   const [dishForm, setDishForm] = useState({
     name: '',
     category: 'Signature Bowls',
@@ -63,10 +64,12 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
   }
 
   async function loadTab(t = tab) {
+    const version = ++loadVersion.current;
     setError('');
     try {
       if (t === 'dashboard' || t === 'profile') {
         const res = await api.restaurantDashboard();
+        if (version !== loadVersion.current) return;
         setDash(res);
         setProfile(res.restaurant);
       } else if (t === 'dishes') {
@@ -85,7 +88,10 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
     loadTab(tab);
   }, [tab]);
 
-  useDeliveryEvents(() => {
+  const lastRefresh = useRef(0);
+  useDeliveryEvents(({ kind }) => {
+    if (kind === 'gps' && (tab !== 'orders' || Date.now() - lastRefresh.current < 5000)) return;
+    lastRefresh.current = Date.now();
     if (tab === 'orders' || tab === 'dashboard') loadTab(tab);
   });
 
@@ -118,7 +124,8 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
   async function handleSaveProfile(e) {
     e.preventDefault();
     try {
-      await api.restaurantUpdateProfile(profile);
+      setError('');
+      await api.restaurantUpdateProfile(profileFields(profile));
       notify('Restaurant profile updated.');
     } catch (err) {
       setError(err.message);
@@ -174,6 +181,12 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
           </div>
         </div>
         {error && <div className="error-banner">{error}</div>}
+        {tab !== 'profile' && profile && !profile.pickupLocation && (
+          <div className="error-banner pickup-warning" role="status">
+            <span>Delivery is unavailable. Save your kitchen’s pickup entrance to receive orders.</span>
+            <button className="btn btn-primary btn-sm" onClick={() => setTab('profile')}>Set pickup entrance</button>
+          </div>
+        )}
         {profile?.applicationStatus === 'rejected' && (
           <div className="error-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <div>
@@ -248,6 +261,14 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
                       <span className="status-pill">{o.status === 'Out for Delivery' ? o.deliveryStatus === 'Pending Assignment' ? 'Ready for Pickup' : o.deliveryStatus : o.status}</span>
                       {o.status === 'Out for Delivery' && ['Pending Assignment', 'Order Accepted', 'Going to Restaurant', 'Reached Restaurant'].includes(o.deliveryStatus) && (
                         <div style={{ marginTop: 6, fontSize: 12 }}>
+                          {o.approach && <details style={{ marginBottom: 8, '--map-height': '200px' }}>
+                            <summary style={{ cursor: 'pointer' }}>Rider approaching</summary>
+                            <div style={{ width: 'min(260px, 64vw)' }}>
+                              <Suspense fallback={<p>Loading pickup…</p>}>
+                                <Approach {...o.approach} scope={o.orderNumber} />
+                              </Suspense>
+                            </div>
+                          </details>}
                           {o.pickupOtp && <>Pickup OTP: <strong>{o.pickupOtp}</strong><br />Share with the rider at handoff.</>}
                           <button
                             type="button"
@@ -349,6 +370,15 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
         )}
 
         {tab === 'profile' && profile && (
+          <PickupEntrance restaurant={profile} onSaved={saved => {
+            ++loadVersion.current;
+            setProfile(old => ({ ...old, pickupLocation: saved.pickupLocation, geo: saved.geo, deliveryAvailable: saved.deliveryAvailable }));
+            setDash(old => ({ ...old, restaurant: saved }));
+            setError('');
+            notify('Pickup entrance saved.');
+          }} />
+        )}
+        {tab === 'profile' && profile && (
           <form className="admin-card admin-form-grid" onSubmit={handleSaveProfile}>
             <h4 style={{ gridColumn: '1 / -1', margin: 0 }}>Restaurant Profile</h4>
             <input required placeholder="Restaurant Name" value={profile.name || ''} onChange={(e) => setProfile({ ...profile, name: e.target.value })} />
@@ -410,42 +440,6 @@ export default function RestaurantDashboard({ onClose, onLogout }) {
               <input type="checkbox" checked={profile.isOpen} onChange={(e) => setProfile({ ...profile, isOpen: e.target.checked })} />
               Accepting Orders (Open)
             </label>
-            <div style={{ gridColumn: '1 / -1', display: 'grid', gap: 8 }}>
-              <strong>Pickup entrance</strong>
-              <small>Set the exact entrance for rider navigation, then save this profile.</small>
-              {Number.isFinite(profile.pickupLocation?.lat) && Number.isFinite(profile.pickupLocation?.lng) && (
-                <span>
-                  {profile.pickupLocation.lat.toFixed(6)}, {profile.pickupLocation.lng.toFixed(6)}
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setProfile({
-                    ...profile, pickupLocation: { lat: null, lng: null },
-                  })}>Clear pin</button>
-                </span>
-              )}
-              <button type="button" className="btn btn-ghost" onClick={() => setShowLocationPicker((v) => !v)}>
-                📍 {showLocationPicker ? 'Hide Restaurant Location Picker' : 'Pin Restaurant Location'}
-              </button>
-              {showLocationPicker && (
-                <LocationPicker
-                  value={{
-                    ...locDetails,
-                    street: locDetails.street ?? profile.address ?? '',
-                    city: locDetails.city ?? profile.city ?? '',
-                    lat: locDetails.lat ?? profile.pickupLocation?.lat,
-                    lng: locDetails.lng ?? profile.pickupLocation?.lng,
-                  }}
-                  onChange={(loc) => {
-                    setLocDetails(loc);
-                    const addr = loc.formattedAddress || [loc.houseNumber, loc.street, loc.village, loc.city, loc.district, loc.state, loc.postalCode].filter(Boolean).join(', ');
-                    setProfile((old) => ({
-                      ...old,
-                      address: addr || old.address,
-                      city: loc.city || old.city,
-                      pickupLocation: Number.isFinite(loc.lat) && Number.isFinite(loc.lng) ? { lat: loc.lat, lng: loc.lng } : old.pickupLocation,
-                    }));
-                  }}
-                />
-              )}
-            </div>
             <button type="submit" className="btn btn-primary">Save Profile</button>
           </form>
         )}

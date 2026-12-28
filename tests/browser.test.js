@@ -87,7 +87,7 @@ test('Responsive rider site, GPS, routes, reconnection and handoff', { timeout: 
     await tracking.locator('#checkout-form select').last().selectOption('COD');
     const place = tracking.getByRole('button', { name: /Place Order/ });
     assert.ok(await place.isDisabled());
-    await tracking.getByRole('button', { name: 'Select on Map' }).tap();
+    await tracking.getByRole('button', { name: 'Pin Delivery Location' }).tap();
     const confirm = tracking.getByRole('button', { name: 'Confirm Delivery Location' });
     assert.ok(await confirm.isDisabled());
     await tracking.getByRole('button', { name: 'Use my GPS' }).tap();
@@ -122,7 +122,7 @@ test('Responsive rider site, GPS, routes, reconnection and handoff', { timeout: 
     await row.getByText('Ready for Pickup').click();
     await row.getByText(/Pickup OTP:/).first().waitFor();
     const pickupOtp = (await row.innerText()).match(/Pickup OTP:\s*(\d{4})/)[1];
-    await kitchen.close();
+    await page.bringToFront();
     await page.locator('.rider-offer').first().waitFor();
     assert.equal(await page.locator('.rider-offer').count(), 1);
     await screenshot('rider-desktop');
@@ -144,21 +144,33 @@ test('Responsive rider site, GPS, routes, reconnection and handoff', { timeout: 
     assert.deepEqual(routeEnds.at(-1), [...restaurant.geo.coordinates]);
     await button('Start').click();
     await page.locator('.cn-next').waitFor();
+    await row.getByText('Rider approaching').click();
+    await row.locator('.trip-rider').waitFor();
+    assert.equal(await row.locator('.trip-stop.drop').count(), 0);
+    await kitchen.close();
     await button('Overview of route').click();
     await button('Re-center').click();
     const rerouted = page.waitForResponse(response => response.url().includes('/route') && response.request().method() === 'POST' && response.ok(), { timeout: 35000 });
+    // Age the simulated rider's previous sample to account for the distance between test stops.
+    const elapseTrip = () => require('../models/DeliveryPartner').updateMany({ status: 'On Delivery' },
+      { $set: { lastFix: new Date(Date.now() - 300000) } });
+    await elapseTrip();
     await context.setGeolocation({ latitude: origin.lat, longitude: origin.lng + 0.02, accuracy: 8 });
     await rerouted;
     await page.waitForFunction(() => !/Off route|Rerouting/.test(document.querySelector('.cn-next')?.innerText || ''), null, { timeout: 30000 });
     await context.setGeolocation(null);
     await page.getByText('GPS paused').waitFor();
+    await elapseTrip();
     await context.setGeolocation({ latitude: origin.lat + 0.013, longitude: origin.lng, accuracy: 10 });
     if (await page.locator('.cn-status button').first().isVisible()) await page.locator('.cn-status button').first().click({ timeout: 1500 }).catch(() => {});
     await page.getByText('GPS paused').waitFor({ state: 'hidden' });
     await context.setOffline(true);
     await context.setOffline(false);
     await page.reload({ waitUntil: 'domcontentloaded' });
-    await button('Arrived at Restaurant').first().click();
+    const arrive = button('Arrived at Restaurant').first();
+    const pickupInput = page.getByPlaceholder('Pickup OTP');
+    await arrive.or(pickupInput).first().waitFor();
+    if (!await pickupInput.isVisible()) await arrive.click();
     await page.getByPlaceholder('Pickup OTP').fill(pickupOtp);
     await button('Confirm Pickup').click();
     await page.locator('.cn-endpoints').getByText(/Market Road/).waitFor();
@@ -172,11 +184,13 @@ test('Responsive rider site, GPS, routes, reconnection and handoff', { timeout: 
     await page.locator('.cn-final-address button').click();
     await page.locator('.cn-final-address').getByText(/Ring once/).waitFor();
     await screenshot('customer-navigation');
+    await tracking.locator('.trip-map-host .trip-rider').waitFor();
     await tracking.getByRole('button', { name: /Show live directions/ }).click();
     await tracking.locator('.cn-tracker strong').waitFor();
     if (process.env.CHEFNAVI_SCREENSHOTS) await tracking.screenshot({
       path: path.join(process.env.CHEFNAVI_SCREENSHOTS, 'customer-tracking.png'),
     });
+    await elapseTrip();
     await context.setGeolocation({ latitude: chosen.coordinates[1], longitude: chosen.coordinates[0], accuracy: 6 });
     await page.locator('.cn-next').getByText('Nearby').waitFor();
     await tracking.locator('.cn-tracker').getByText('Rider nearby').waitFor();
@@ -194,6 +208,10 @@ test('Responsive rider site, GPS, routes, reconnection and handoff', { timeout: 
     await page.getByText(/Delivered #/).first().waitFor();
     await state.filter({ hasText: 'Delivered' }).waitFor();
     assert.equal(await tracking.locator('.cn-tracker').count(), 0);
+    await tracking.getByRole('button', { name: 'Replay', exact: true }).click();
+    await tracking.getByRole('slider', { name: 'Trip position' }).waitFor();
+    await tracking.getByText('Order timeline', { exact: true }).click();
+    await tracking.locator('.trip-log').getByText('Arriving nearby').waitFor();
     await tracking.close();
     await button('Earnings').click();
     await page.getByText('₹60 earned', { exact: false }).first().waitFor();

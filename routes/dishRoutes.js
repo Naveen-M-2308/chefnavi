@@ -1,9 +1,20 @@
 const express = require('express');
 const Dish = require('../models/Dish');
+const Restaurant = require('../models/Restaurant');
+const { deliveryAvailable } = require('../services/restaurantPickup');
 const { requireAuth, requireAdmin } = require('../middleware/auth');
 const { validateObjectId, escapeRegex } = require('../middleware/security');
 
 const router = express.Router();
+
+// Preserve dish.restaurant as an ID. Load eligibility once for the whole menu.
+async function withAvailability(dishes) {
+  const ids = [...new Set(dishes.map(d => d.restaurant).filter(Boolean).map(String))];
+  const restaurants = ids.length ? await Restaurant.find({ _id: { $in: ids } })
+    .select('isApproved isOpen applicationStatus pickupLocation geo').lean() : [];
+  const available = new Set(restaurants.filter(deliveryAvailable).map(r => String(r._id)));
+  return dishes.map(d => ({ ...d.toObject(), deliveryAvailable: available.has(String(d.restaurant)) }));
+}
 
 router.get('/', async (req, res) => {
   try {
@@ -32,8 +43,7 @@ router.get('/', async (req, res) => {
     else if (sort === 'price_desc') sortObj = { price: -1 };
     else if (sort === 'rating') sortObj = { rating: -1, reviewCount: -1 };
 
-    const dishes = await Dish.find(filter).sort(sortObj);
-    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+    const dishes = await withAvailability(await Dish.find(filter).sort(sortObj));
     res.json({ dishes, count: dishes.length });
   } catch (err) {
     res.status(500).json({ message: 'Failed to load dishes.', error: err.message });
@@ -46,8 +56,8 @@ router.get('/:id', validateObjectId, async (req, res) => {
     if (!dish) {
       return res.status(404).json({ message: 'Dish not found.' });
     }
-    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-    res.json({ dish });
+    const [item] = await withAvailability([dish]);
+    res.json({ dish: item });
   } catch (err) {
     res.status(500).json({ message: 'Failed to load dish.', error: err.message });
   }

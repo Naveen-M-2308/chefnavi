@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { api } from '../api';
 import DispatchPanel from './DispatchPanel';
+import PickupEntrance, { profileFields } from './PickupEntrance';
 import { useDeliveryEvents } from '../useDeliveryEvents';
 
 const TABS = [
@@ -230,7 +231,7 @@ export default function AdminPanel({ onClose, onDataChanged }) {
     e.preventDefault();
     try {
       if (editingRestId) {
-        await api.updateRestaurant(editingRestId, restForm);
+        await api.updateRestaurant(editingRestId, profileFields(restForm));
         notify('Restaurant updated.');
       } else {
         await api.createRestaurant(restForm);
@@ -923,6 +924,12 @@ export default function AdminPanel({ onClose, onDataChanged }) {
                 </table>
               </div>
             )}
+            {editingRestId && <PickupEntrance key={editingRestId} admin restaurant={restForm} onSaved={saved => {
+              setRestForm(old => ({ ...old, geo: saved.geo, pickupLocation: saved.pickupLocation, deliveryAvailable: saved.deliveryAvailable }));
+              setRestaurants(old => old.map(r => r._id === saved._id ? saved : r));
+              onDataChanged?.();
+              notify('Pickup entrance saved.');
+            }} />}
             <form className="admin-card admin-form-grid" onSubmit={handleSaveRestaurant}>
               <h4 style={{ gridColumn: '1 / -1', margin: 0 }}>
                 {editingRestId ? 'Edit Restaurant' : 'Add Restaurant / Kitchen Branch'}
@@ -958,7 +965,7 @@ export default function AdminPanel({ onClose, onDataChanged }) {
                       <td>{r.name}</td>
                       <td>{r.address}, {r.city}</td>
                       <td>{r.openHours}</td>
-                      <td>{r.isOpen ? '🟢 Open' : '🔴 Closed'}</td>
+                        <td>{!r.pickupLocation ? 'Pickup pin required' : r.isOpen ? '🟢 Open' : '🔴 Closed'}</td>
                       <td style={{ display: 'flex', gap: 6 }}>
                         <button className="btn btn-ghost btn-sm" onClick={() => { setEditingRestId(r._id); setRestForm(r); }}>Edit</button>
                         <button className="btn btn-ghost btn-sm" style={{ color: 'var(--nonveg)' }} onClick={() => api.deleteRestaurant(r._id).then(() => loadTab('restaurants'))}>Delete</button>

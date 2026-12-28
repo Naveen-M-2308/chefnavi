@@ -46,12 +46,13 @@ const orderSchema = new mongoose.Schema(
       phone: { type: String, default: '' },
     },
     riderLocation: {
+      heading: Number, speedKmh: Number, accuracy: Number,
       lat: { type: Number, default: null },
       lng: { type: Number, default: null },
       updatedAt: { type: Date, default: null },
     },
     restaurant: { type: mongoose.Schema.Types.ObjectId, ref: 'Restaurant', default: null },
-    pickupLocation: pointSchema(),
+    pickupLocation: pointSchema({ formattedAddress: String }),
     deliveryLocation: pointSchema({
       latitude: Number,
       longitude: Number,

@@ -37,7 +37,9 @@ export default function DishCard({ dish, quantity, onAdd, onIncrement, onDecreme
             )}
           </div>
 
-          {quantity > 0 ? (
+          {dish.deliveryAvailable === false ? (
+            <small>Unavailable for delivery</small>
+          ) : quantity > 0 ? (
             <div className="qty-stepper">
               <button onClick={() => onDecrement(dish._id)} aria-label="Decrease quantity">
                 −

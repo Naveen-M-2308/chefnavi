@@ -104,17 +104,19 @@ function createStore(prefix, windowMs) {
   };
 }
 
+const gpsUpload = req => req.method === 'PATCH' && /^\/delivery\/me\/(orders\/[^/]+\/)?location$/.test(req.path);
+const trackingRead = req => req.method === 'GET' && req.path.startsWith('/orders/track/');
 const apiLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 300,
+  max: req => gpsUpload(req) || trackingRead(req) ? 450 : 300,
   store: createStore('api', 15 * 60 * 1000),
   // GPS uploads and customer tracking may share a network. Keep their
-  // 5-second polling from consuming each other's API allowance.
+  // frequent updates from consuming each other's API allowance.
   keyGenerator: (req) => {
-    if (req.method === 'PATCH' && /^\/delivery\/me\/(orders\/[^/]+\/)?location$/.test(req.path)) {
+    if (gpsUpload(req)) {
       return req.ip + ':rider-gps';
     }
-    if (req.method === 'GET' && req.path.startsWith('/orders/track/')) return req.ip + ':order-tracking';
+    if (trackingRead(req)) return req.ip + ':order-tracking';
     return req.ip;
   },
   standardHeaders: true,

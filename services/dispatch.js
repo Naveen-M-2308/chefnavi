@@ -2,10 +2,14 @@ const Order = require('../models/Order');
 const Partner = require('../models/DeliveryPartner');
 const User = require('../models/User');
 const { point, distance, destinationPoint } = require('../models/GeoPoint');
+const { pickupPoint } = require('./restaurantPickup');
 const { Offer, settings } = require('../models/Dispatch');
 const { check, stamp, active } = require('./delivery');
 
 const freshness = 90000;
+const manualFreshness = 15 * 60 * 1000;
+const recentPosition = rider => !!point(rider.geo) && rider.lastFix >
+  new Date(Date.now() - (rider.locationSource === 'manual' ? manualFreshness : freshness));
 const ready = {
   status: 'Out for Delivery', deliveryStatus: 'Pending Assignment',
   'deliveryPartner.partnerId': null, 'deliveryPartner.name': { $in: ['', null] },
@@ -13,18 +17,27 @@ const ready = {
   restaurant: { $ne: null }, paymentStatus: { $ne: 'Refunded' },
   $or: [{ paymentMethod: 'COD' }, { paymentStatus: 'Paid' }],
 };
-const fresh = rider => rider.status === 'Available' && point(rider.geo) && rider.lastFix > new Date(Date.now() - freshness);
+const fresh = rider => rider.status === 'Available' && recentPosition(rider);
 const metres = config => config.radiusKm * 1000;
 const queryGeo = (key, center, config, query) => ({
-  $geoNear: { key, near: { type: 'Point', coordinates: [...center.coordinates] },
-    spherical: true, distanceField: 'pickupMeters', maxDistance: metres(config), query },
+  $geoNear: {
+    key,
+    near: { type: 'Point', coordinates: [...center.coordinates] },
+    spherical: true,
+    distanceField: 'pickupMeters',
+    ...(config?.radiusKm > 0 ? { maxDistance: metres(config) } : {}),
+    query,
+  },
 });
 
 async function nearbyRiders(order, config) {
-  if (!point(order.pickupLocation)) return [];
+  if (!pickupPoint(order.pickupLocation) || !destinationPoint(order)) return [];
   const candidates = await Partner.aggregate([
     queryGeo('geo', order.pickupLocation, config, {
-      status: 'Available', lastFix: { $gt: new Date(Date.now() - freshness) },
+      status: 'Available', $or: [
+        { lastFix: { $gt: new Date(Date.now() - freshness) } },
+        { locationSource: 'manual', lastFix: { $gt: new Date(Date.now() - manualFreshness) } },
+      ],
     }),
     { $project: { name: 1, user: 1, pickupMeters: 1 } },
   ]);
@@ -50,7 +63,8 @@ async function nearbyOrders(partner, config) {
   const now = Date.now();
   const result = [];
   for (const order of orders) {
-    if (!order.restaurant || !point(order.pickupLocation) || !destinationPoint(order)) continue;
+    const destination = destinationPoint(order);
+    if (!order.restaurant || !pickupPoint(order.pickupLocation) || !destination) continue;
     const key = { order: order._id, rider: partner._id, round: order.dispatchRound || 0 };
     let offer = byRound.get(order._id + ':' + key.round);
     try {
@@ -62,7 +76,7 @@ async function nearbyOrders(partner, config) {
       offer = await Offer.findOne(key);
     }
     if (!offer || offer.state !== 'sent' || +offer.expiresAt <= now) continue;
-    const deliveryMeters = distance(order.pickupLocation, order.deliveryLocation);
+    const deliveryMeters = distance(order.pickupLocation, destination);
     const totalMeters = order.pickupMeters + deliveryMeters;
     const { deliveryLocation, ...summary } = order;
     result.push({ ...summary, customerInfo: { city: [deliveryLocation.area, deliveryLocation.city].filter(Boolean).join(', ') },
@@ -74,13 +88,13 @@ async function nearbyOrders(partner, config) {
 
 async function assign(orderId, riderId, manual = false) {
   const [rider, config] = await Promise.all([Partner.findById(riderId), settings()]);
-  check(rider && fresh(rider), 'Go online with a recent GPS fix first.', 409);
+  check(rider && fresh(rider), 'Go online with a fresh GPS reading or confirm your current pin.', 409);
   const owner = await User.exists({ _id: rider.user, role: 'delivery', deliveryPartnerId: rider._id, isActive: true, partnerApproved: { $ne: false } });
   check(owner, 'An approved rider account is required.', 403);
   const [candidate] = await Order.aggregate([queryGeo('pickupLocation', rider.geo, config, {
     ...ready, _id: Order.schema.path('_id').cast(orderId),
   })]);
-  check(candidate && point(candidate.pickupLocation) && destinationPoint(candidate), 'Order unavailable or outside your pickup radius.', 409);
+  check(candidate && pickupPoint(candidate.pickupLocation) && destinationPoint(candidate), 'Order unavailable or outside your pickup radius.', 409);
   const busy = await Order.exists({ 'deliveryPartner.partnerId': riderId, status: active });
   check(!busy, 'Finish the current delivery first.', 409);
   const round = candidate.dispatchRound || 0;
@@ -130,4 +144,4 @@ async function stats(partner, orders) {
     acceptanceRate: offered ? Math.round(100 * accepted / offered) : null,
   };
 }
-module.exports = { nearbyOrders, nearbyRiders, assign, release, stats, freshness, fresh, ready };
+module.exports = { nearbyOrders, nearbyRiders, assign, release, stats, freshness, recentPosition, fresh, ready };

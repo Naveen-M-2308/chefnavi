@@ -6,6 +6,7 @@ const Dish = require('../models/Dish');
 const Order = require('../models/Order');
 const User = require('../models/User');
 const Restaurant = require('../models/Restaurant');
+const { restaurantView, pickupChanges, fillMissingPickups } = require('../services/restaurantPickup');
 const Category = require('../models/Category');
 const DeliveryPartner = require('../models/DeliveryPartner');
 const Coupon = require('../models/Coupon');
@@ -208,7 +209,7 @@ router.get('/dispatch', handler(async (req, res) => {
   const riders = await Promise.all(partners.map(async p => {
     const account = byId.get(String(p.user));
     const partner = p.toObject();
-    if (p.status === 'Offline' || !p.lastFix || Date.now() - p.lastFix > require('../services/dispatch').freshness) {
+    if (p.status === 'Offline' || !require('../services/dispatch').recentPosition(p)) {
       delete partner.geo;
       delete partner.location;
     }
@@ -216,7 +217,13 @@ router.get('/dispatch', handler(async (req, res) => {
       stats: await stats(p, history.filter(o => String(o.deliveryPartner?.partnerId) === p.id)) };
   }));
   const { destinationPoint } = require('../models/GeoPoint');
-  res.json({ config, riders, orders: orders.map(o => ({ ...o.toObject(), needsConfirmation: !destinationPoint(o) })) });
+  const names = new Map(riders.map(r => [String(r._id), r.name]));
+  const recent = await require('../models/Breadcrumb').find({ at: { $gt: new Date(Date.now() - 900000) } })
+    .select('rider phase at speedKmh accuracy').sort({ at: -1 }).limit(15).lean();
+  const pings = recent.map(({ rider, phase, at, speedKmh, accuracy }) =>
+    ({ label: names.get(String(rider)) || 'Rider', phase, at, speedKmh, accuracy }));
+  res.json({ config, riders, pings, cache: require('../services/telemetry').cacheStats(),
+    sockets: require('../services/realtime').connectionCount(), orders: orders.map(o => ({ ...o.toObject(), needsConfirmation: !destinationPoint(o) })) });
 }));
 router.put('/dispatch', handler(async (req, res) => {
   const { radiusKm, countdown, payout } = req.body;
@@ -406,10 +413,27 @@ router.get('/customers', async (req, res) => {
 
     const orderStats = new Map(agg.map((row) => [String(row._id), { count: row.count, spent: row.spent }]));
 
+    const { maskEmail, maskPhone } = require('../services/crypto');
+    const revealPii = req.query.reveal === '1';
+    if (revealPii) {
+      require('../models/AuditEvent').record({
+        actor: req.user._id,
+        role: req.user.role,
+        method: 'GET',
+        route: '/api/admin/customers?reveal=1',
+        resource: 'customers_pii',
+        status: 200,
+      });
+    }
+
     const customers = users.map((u) => {
       const stat = orderStats.get(String(u._id)) || { count: 0, spent: 0 };
+      const safe = u.toSafeJSON();
       return {
-        ...u.toSafeJSON(),
+        ...safe,
+        email: revealPii ? safe.email : maskEmail(safe.email),
+        phone: revealPii ? safe.phone : maskPhone(safe.phone),
+        piiMasked: !revealPii,
         ordersCount: stat.count,
         totalSpent: stat.spent,
       };
@@ -446,10 +470,15 @@ function pickFields(body, allowedFields) {
 }
 
 function registerCrud(pathName, Model, sortObj = { createdAt: -1 }, allowedFields = []) {
+  const view = Model === Restaurant ? restaurantView : item => item;
+  const fields = body => ({
+    ...pickFields(body, allowedFields),
+    ...(Model === Restaurant ? pickupChanges(body) : {}),
+  });
   router.get(pathName, async (_req, res) => {
     try {
       const items = await Model.find().sort(sortObj);
-      res.json({ items });
+      res.json({ items: items.map(view) });
     } catch (err) {
       res.status(500).json({ message: `Failed to fetch ${pathName}.`, error: err.message });
     }
@@ -457,22 +486,26 @@ function registerCrud(pathName, Model, sortObj = { createdAt: -1 }, allowedField
 
   router.post(pathName, async (req, res) => {
     try {
-      const item = await Model.create(pickFields(req.body, allowedFields));
-      res.status(201).json({ item });
+      const item = await Model.create(fields(req.body));
+      res.status(201).json({ item: view(item) });
     } catch (err) {
+      if (err.status === 400) return res.status(400).json({ message: err.message });
       res.status(400).json({ message: `Failed to create ${pathName}.`, error: err.message });
     }
   });
 
   router.put(`${pathName}/:id`, validateObjectId, async (req, res) => {
     try {
-      const item = await Model.findByIdAndUpdate(req.params.id, pickFields(req.body, allowedFields), {
+      const update = fields(req.body);
+      const item = await Model.findByIdAndUpdate(req.params.id, update, {
         returnDocument: 'after',
         runValidators: true,
       });
       if (!item) return res.status(404).json({ message: 'Record not found.' });
-      res.json({ item });
+      if (Model === Restaurant && update.geo) await fillMissingPickups(item);
+      res.json({ item: view(item) });
     } catch (err) {
+      if (err.status === 400) return res.status(400).json({ message: err.message });
       res.status(400).json({ message: `Failed to update ${pathName}.`, error: err.message });
     }
   });
@@ -490,7 +523,7 @@ function registerCrud(pathName, Model, sortObj = { createdAt: -1 }, allowedField
 
 registerCrud('/restaurants', Restaurant, { createdAt: -1 }, [
   'name', 'branchCode', 'address', 'city', 'pinCode', 'phone', 'openHours', 'cuisineType',
-  'isOpen', 'isApproved', 'applicationStatus', 'image', 'logoUrl', 'coverImage', 'fssaiNumber', 'pickupLocation', 'geo',
+  'isOpen', 'isApproved', 'applicationStatus', 'image', 'logoUrl', 'coverImage', 'fssaiNumber',
 ]);
 registerCrud('/categories', Category, { sortOrder: 1, name: 1 }, [
   'name', 'slug', 'icon', 'description', 'sortOrder', 'isActive',

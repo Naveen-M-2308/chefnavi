@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import LocationPicker, { hasEntrance } from './LocationPicker';
 import { api } from '../api';
 
@@ -35,7 +35,42 @@ export default function CartDrawer({
   const [notes, setNotes] = useState('');
   const [paymentMethod, setPaymentMethod] = useState('UPI');
   const [submitting, setSubmitting] = useState(false);
+  const inFlight = useRef(false);
   const [error, setError] = useState('');
+  const [kitchenError, setKitchenError] = useState('');
+  const [checkVersion, setCheckVersion] = useState(0);
+  const recheck = () => setCheckVersion(n => n + 1);
+
+  // Saved carts can outlive a kitchen edit. Ask the server using dish IDs,
+  // independently of the customer's address and the cached menu flags.
+  useEffect(() => {
+    if (!isOpen || !items.length || submitting) return;
+    let cancelled = false;
+    const lines = items.map(i => ({ dishId: i._id, quantity: i.quantity }));
+    api.quote({ items: lines }).then(() => {
+      if (!cancelled) setKitchenError('');
+    }).catch(err => {
+      if (!cancelled) setKitchenError(err.message);
+    });
+    return () => { cancelled = true; };
+  }, [isOpen, items, checkVersion, submitting]);
+
+  useEffect(() => {
+    if (!kitchenError || !isOpen || !items.length) return;
+    const timer = setInterval(() => { if (!document.hidden) recheck(); }, 15000);
+    window.addEventListener('focus', recheck);
+    return () => { clearInterval(timer); window.removeEventListener('focus', recheck); };
+  }, [kitchenError, isOpen, items.length]);
+
+  function showError(err) {
+    if (err.code === 'PICKUP_UNAVAILABLE') setKitchenError(err.message);
+    else setError(err.message);
+  }
+
+  function finishSubmission() {
+    inFlight.current = false;
+    setSubmitting(false);
+  }
   useEffect(() => {
     if (!isOpen || user?.role !== 'customer') return;
     let active = true;
@@ -46,6 +81,7 @@ export default function CartDrawer({
   }, [isOpen, user?.id, user?.role]);
 
   function chooseAddress(id) {
+    setError('');
     const saved = addresses.find(a => a._id === id);
     setSelectedAddress(id);
     if (saved?.phone) setPhone(saved.phone);
@@ -75,12 +111,12 @@ export default function CartDrawer({
       const quote = await api.quote({ items: lines, promoCode: code });
       if (quote.subtotal !== subtotal) throw new Error('Prices changed. Refresh your cart.');
       setPromo({ cartKey, code, discount: quote.discount });
-    } catch (err) { setError(err.message); }
+    } catch (err) { showError(err); }
   }
 
   function placed(order) {
     sessionStorage.removeItem('cn_attempt');
-    setSubmitting(false);
+    finishSubmission();
     setPromo(null);
     setPromoInput('');
     setDestination({});
@@ -93,7 +129,8 @@ export default function CartDrawer({
 
   async function handlePlaceOrder(e) {
     e.preventDefault();
-    if (!hasEntrance(destination) || submitting) return;
+    if (!hasEntrance(destination) || kitchenError || inFlight.current) return;
+    inFlight.current = true;
     setError('');
     setSubmitting(true);
     try {
@@ -153,12 +190,12 @@ export default function CartDrawer({
           } catch (err) {
             setError((err.message || 'Payment verification failed.') + ' If debited, check My Orders before paying again.');
           } finally {
-            setSubmitting(false);
+            finishSubmission();
           }
         },
         modal: {
           ondismiss: () => {
-            setSubmitting(false);
+            finishSubmission();
             setError('Payment cancelled by user.');
           },
         },
@@ -166,13 +203,13 @@ export default function CartDrawer({
 
       const rzp = new window.Razorpay(options);
       rzp.on('payment.failed', (resp) => {
-        setSubmitting(false);
+        finishSubmission();
         setError(resp.error?.description || 'Payment failed. Please try again.');
       });
       rzp.open();
     } catch (err) {
-      setError(err.message);
-      setSubmitting(false);
+      showError(err);
+      finishSubmission();
     }
   }
 
@@ -190,6 +227,10 @@ export default function CartDrawer({
 
         <div className="drawer-body">
           {error && <div className="error-banner">{error}</div>}
+          {!!items.length && kitchenError && <div className="error-banner" role="alert">
+            {kitchenError}{' '}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={recheck}>Check again</button>
+          </div>}
 
           {items.length === 0 ? (
             <div className="empty-state">
@@ -224,7 +265,7 @@ export default function CartDrawer({
                   {addresses.map(a => <option key={a._id} value={a._id}>{a.label} · {a.street}, {a.city}</option>)}
                 </select>
               </div>}
-              <LocationPicker value={destination} onChange={setDestination} />
+              <LocationPicker value={destination} onChange={value => { setDestination(value); setError(''); }} />
               <div className="form-group">
                 <label>Payment Method</label>
                 <select value={paymentMethod} onChange={(e) => setPaymentMethod(e.target.value)}>
@@ -318,7 +359,7 @@ export default function CartDrawer({
                   form="checkout-form"
                   className="btn btn-primary"
                   style={{ flex: 2, justifyContent: 'center' }}
-                  disabled={submitting || !hasEntrance(destination)}
+                  disabled={submitting || !!kitchenError || !hasEntrance(destination)}
                 >
                   {submitting ? 'Placing Order...' : `Place Order · ₹${total}`}
                 </button>
@@ -326,6 +367,7 @@ export default function CartDrawer({
             ) : (
               <button
                 className="btn btn-primary"
+                disabled={!!kitchenError}
                 style={{ width: '100%', justifyContent: 'center', marginTop: 14 }}
                 onClick={() => {
                   if (!name && user?.name) setName(user.name);

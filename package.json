@@ -7,10 +7,13 @@
   },
   "description": "CHEFNAVI Food E-Commerce (Single Root: React + Node/Express + MongoDB)",
   "scripts": {
+    "live": "npm run build:live && node live/server.js",
+    "build:live": "node live/build.js",
+    "test:live": "npm run build:live && node --test live/browser.test.js",
     "check:maps": "node scripts/check-maps.js",
     "backup": "node scripts/backup.js backup",
     "restore:test": "node scripts/backup.js restore-test",
-    "lint": "eslint src services scripts models routes middleware server.js tests",
+    "lint": "eslint src services scripts models routes middleware server.js tests live",
     "test": "node --test --test-concurrency=1 tests/*.test.js",
     "migrate:delivery": "node scripts/migrate-delivery.js",
     "test:mobile": "node scripts/check-mobile.js",
@@ -21,6 +24,8 @@
     "seed": "node seed.js"
   },
   "dependencies": {
+    "@turf/circle": "^7.5.1",
+    "@turf/helpers": "^7.5.1",
     "axios": "^1.22.0",
     "bcryptjs": "^2.4.3",
     "cors": "^2.8.5",
@@ -34,6 +39,7 @@
     "jsonwebtoken": "^9.0.2",
     "leaflet": "^1.9.4",
     "leaflet-rotate": "^0.2.8",
+    "maplibre-gl": "^6.23.1",
     "mongoose": "^9.13.6",
     "multer": "^2.5.0",
     "nodemailer": "^10.6.4",

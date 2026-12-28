@@ -53,9 +53,6 @@ export default function AdminLogin({ onLoginSuccess, onBackToStore }) {
         {error && <div className="error-banner">{error}</div>}
 
         <form onSubmit={handleSubmit}>
-          {adminCode !== null && <label>Administrator email code
-            <input inputMode="numeric" pattern="[0-9]{6}" required value={adminCode} onChange={e => setAdminCode(e.target.value)} />
-          </label>}
           <div className="form-group">
             <label>Admin Email / Username</label>
             <input
@@ -99,6 +96,29 @@ export default function AdminLogin({ onLoginSuccess, onBackToStore }) {
               </button>
             </div>
           </div>
+
+          {adminCode !== null && (
+            <div className="form-group">
+              <label htmlFor="admin-mfa-code">Administrator Email Code</label>
+              <input
+                id="admin-mfa-code"
+                type="text"
+                inputMode="numeric"
+                pattern="[0-9]{6}"
+                maxLength={6}
+                autoComplete="one-time-code"
+                autoFocus
+                required
+                placeholder="Enter 6-digit OTP"
+                value={adminCode}
+                onChange={(e) => setAdminCode(e.target.value)}
+                style={{ letterSpacing: '0.2em', fontWeight: 600 }}
+              />
+              <small style={{ display: 'block', marginTop: 4, fontSize: 12, color: 'var(--ink-muted)' }}>
+                Check your inbox for the 6-digit verification code.
+              </small>
+            </div>
+          )}
 
           <button
             type="submit"

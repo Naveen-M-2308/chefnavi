@@ -3,13 +3,13 @@ node_modules/
 
 # Environment variables (keep .env.example)
 .env
-.env.deploy
+.env*
+!.env.example
 deploy.env
 verceldepoly.env
 verceldeploy.env
-.env.local
-.env.*.local
-!.env.example
+*.pem
+*.key
 
 # Build outputs
 dist/
@@ -27,8 +27,9 @@ tmp/
 playwright-report/
 test-results/
 
-# Encrypted offline database snapshots
+# Encrypted offline database snapshots & backups
 *.cnbackup
+backups/
 
 # Logs
 *.log
@@ -48,7 +49,4 @@ Thumbs.db
 backend/.mongodb-binaries/
 
 # Vercel
-.vercel
-
-.vercel
-.env*
+.vercel/
