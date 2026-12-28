@@ -225,7 +225,7 @@ export default function Navbar({
           )}
 
           {(!user || user.role === 'customer') && (
-            <button className="btn btn-primary desktop-only-action" onClick={onOpenCart} aria-label="Cart" title="Cart">
+            <button className="btn btn-primary" onClick={onOpenCart} aria-label="Cart" title="Cart">
               <FaShoppingCart size={16} aria-hidden="true" />
               <span className="cart-badge" aria-hidden="true">{cartCount}</span>
             </button>
@@ -305,12 +305,14 @@ export default function Navbar({
         </div>
       )}
     </header>
+    {mobileOpen && (
     <nav className="mobile-bottom-nav" aria-label="Mobile Quick Navigation">
       <button
         type="button"
         className="mobile-bottom-btn"
         onClick={() => {
           onNavAction('home');
+          setMobileOpen(false);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
       >
@@ -320,7 +322,11 @@ export default function Navbar({
       <button
         type="button"
         className="mobile-bottom-btn"
-        onClick={() => (user ? onOpenProfile() : onOpenAuth())}
+        onClick={() => {
+          setMobileOpen(false);
+          if (user) onOpenProfile();
+          else onOpenAuth();
+        }}
       >
         <MdPerson size={20} aria-hidden="true" />
         <span>{user ? 'Profile' : 'Sign In'}</span>
@@ -329,8 +335,11 @@ export default function Navbar({
         <button
           type="button"
           className="mobile-bottom-btn mobile-bottom-cart"
-          onClick={onOpenCart}
-          aria-label="Cart"
+          onClick={() => {
+            setMobileOpen(false);
+            onOpenCart();
+          }}
+          aria-label="Open Cart"
         >
           <FaShoppingCart size={18} aria-hidden="true" />
           <span>Cart</span>
@@ -338,6 +347,7 @@ export default function Navbar({
         </button>
       )}
     </nav>
+    )}
     </>
   );
 }

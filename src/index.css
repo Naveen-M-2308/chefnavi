@@ -1319,9 +1319,6 @@ img {
 }
 
 @media (max-width: 600px) {
-  body {
-    padding-bottom: 84px;
-  }
   .nav-inner {
     padding: 10px 12px;
     gap: 6px;
@@ -1335,7 +1332,7 @@ img {
     display: none;
   }
   .whatsapp-fab {
-    bottom: 82px;
+    bottom: 14px;
     right: 14px;
     padding: 10px 14px;
     font-size: 12.5px;
