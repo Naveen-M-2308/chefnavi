@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { api } from '../api';
+import LocationPicker from './LocationPicker';
 
 export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess, initialRole = 'restaurant' }) {
   const [role, setRole] = useState(initialRole); // 'restaurant' | 'delivery'
@@ -34,6 +35,8 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess, ini
   const [licence, setLicence] = useState('');
   const [profileImage, setProfileImage] = useState('');
   const [city, setCity] = useState('');
+  const [pinLocation, setPinLocation] = useState({});
+  const [showMapPin, setShowMapPin] = useState(false);
 
   if (!isOpen) return null;
 
@@ -119,6 +122,9 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess, ini
       setError('Enter a valid 6-digit Tamil Nadu PIN code (starts with 6).');
       return;
     }
+    const pinLat = Number.isFinite(pinLocation?.lat) ? pinLocation.lat : pinLocation?.coordinates?.[1];
+    const pinLng = Number.isFinite(pinLocation?.lng) ? pinLocation.lng : pinLocation?.coordinates?.[0];
+    const hasCoords = Number.isFinite(pinLat) && Number.isFinite(pinLng);
     setError('');
     setLoading(true);
     try {
@@ -135,6 +141,7 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess, ini
               address,
               phone,
               fssaiNumber,
+              ...(hasCoords ? { pickupLocation: { lat: pinLat, lng: pinLng } } : {}),
             })
           : await api.registerDelivery({
               name: riderName,
@@ -147,6 +154,7 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess, ini
               profileImage,
               verificationId: emailVerified,
               zone,
+              ...(hasCoords ? { location: { lat: pinLat, lng: pinLng } } : {}),
             });
       if (data.pendingApproval) {
         setEmailVerified(false);
@@ -257,6 +265,24 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess, ini
                 <div className="form-group"><label>PIN Code (6 digits)</label><input required maxLength={6} inputMode="numeric" pattern="6[0-9]{5}" placeholder="e.g. 641001" value={pinCode} onChange={(e) => setPinCode(e.target.value.replace(/\D/g, '').slice(0, 6))} /></div>
                 <div className="form-group"><label>FSSAI Certificate / License No.</label><input required placeholder="e.g. 11224334000918" value={fssaiNumber} onChange={(e) => setFssaiNumber(e.target.value)} /></div>
                 <div className="form-group"><label>Address</label><input required value={address} onChange={(e) => setAddress(e.target.value)} /></div>
+                <div className="form-group">
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowMapPin((v) => !v)}>
+                    📍 {showMapPin ? 'Hide Map Pin' : 'Pin Restaurant on Map'}
+                  </button>
+                  {showMapPin && (
+                    <div style={{ marginTop: 8 }}>
+                      <LocationPicker
+                        value={pinLocation}
+                        onChange={(loc) => {
+                          setPinLocation(loc);
+                          if (loc.city && !city) setCity(loc.city);
+                          if (loc.postalCode && /^6\d{5}$/.test(loc.postalCode)) setPinCode(loc.postalCode);
+                          if (loc.formattedAddress && !address) setAddress(loc.formattedAddress);
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
               </>
             ) : (
               <>
@@ -268,6 +294,23 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess, ini
                 </div>
                 <div className="form-group"><label>Vehicle No.</label><input required placeholder="e.g. KA-03-EV-4412" value={vehicleNumber} onChange={(e) => setVehicleNumber(e.target.value)} /></div>
                 <div className="form-group"><label>Zone</label><input value={zone} onChange={(e) => setZone(e.target.value)} /></div>
+                <div className="form-group">
+                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowMapPin((v) => !v)}>
+                    📍 {showMapPin ? 'Hide Map Pin' : 'Pin Operating Location on Map'}
+                  </button>
+                  {showMapPin && (
+                    <div style={{ marginTop: 8 }}>
+                      <LocationPicker
+                        value={pinLocation}
+                        onChange={(loc) => {
+                          setPinLocation(loc);
+                          const detectedZone = [loc.area || loc.village, loc.city || loc.district].filter(Boolean).join(', ');
+                          if (detectedZone) setZone(detectedZone);
+                        }}
+                      />
+                    </div>
+                  )}
+                </div>
                 <label className="form-group">Driving licence number
                   <input required minLength={5} maxLength={40} value={licence} onChange={e => setLicence(e.target.value)} />
                 </label>

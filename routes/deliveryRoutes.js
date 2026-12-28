@@ -31,7 +31,9 @@ router.post('/register', authLimiter, handler(async (req, res) => {
   const verification = await Verification.findOneAndUpdate({ _id: verificationId, email, role: 'delivery', verified: true,
     expiresAt: { $gt: new Date() } }, { expiresAt: new Date() });
   check(verification, 'Verify your email before registering.', 403);
+  const riderGeo = req.body.location ? point(req.body.location) : null;
   const partner = new Partner({ name, phone, vehicleNumber, vehicleType, drivingLicence, profileImage,
+    ...(riderGeo ? { geo: riderGeo, location: latLng(riderGeo) } : {}),
     zone: clean(req.body.zone), status: 'Offline' });
   const user = new User({ name, phone, email, role: 'delivery', passwordHash: await hashPassword(password),
     deliveryPartnerId: partner._id, partnerApproved: false });

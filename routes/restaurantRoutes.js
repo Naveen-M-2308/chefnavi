@@ -92,11 +92,14 @@ router.post('/register', authLimiter, async (req, res) => {
       partnerApproved: false,
     });
 
+    const { point, latLng } = require('../models/GeoPoint');
+    const pickupGeo = req.body.pickupLocation ? point(req.body.pickupLocation) : null;
     const code = (branchCode || `CN-${Math.floor(1000 + Math.random() * 9000)}`).toUpperCase();
     const restaurant = await Restaurant.create({
       name: restaurantName.trim(),
       branchCode: code,
       address: address.trim(),
+      ...(pickupGeo ? { geo: pickupGeo, pickupLocation: latLng(pickupGeo) } : {}),
       city: city || '',
       pinCode: cleanPin,
       phone: normalizedPhone,
