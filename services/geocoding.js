@@ -174,7 +174,7 @@ async function fetchNominatimWithRetry(url) {
   for (let attempt = 0; attempt < 2; attempt++) {
     const response = await fetch(url, {
       headers: { 'User-Agent': NOMINATIM_UA, Accept: 'application/json' },
-      signal: AbortSignal.timeout(8000),
+      signal: AbortSignal.timeout(12000),
     }).catch(() => null);
     if (response?.status === 429) return response;
     if (response?.ok) return response;
@@ -189,8 +189,10 @@ async function fetchNominatimWithRetry(url) {
 
 async function searchNominatim(params) {
   const base = (process.env.NOMINATIM_URL || 'https://nominatim.openstreetmap.org').replace(/\/$/, '');
+  const pinMatch = params.q ? String(params.q).trim().match(/^(6\d{5})(?:\s*,\s*tamil\s*nadu(?:\s*,\s*india)?)?$/i) : null;
+  const pinOnly = pinMatch?.[1] || '';
   const cacheKey = params.q
-    ? `q:${String(params.q).trim().toLowerCase()}`
+    ? `q:${(pinOnly || String(params.q).trim()).toLowerCase()}`
     : `r:${Number(params.lat).toFixed(5)},${Number(params.lon).toFixed(5)}`;
   const cached = await getSharedGeocodeCache(cacheKey);
   if (cached) return cached;
@@ -203,7 +205,11 @@ async function searchNominatim(params) {
     format: 'jsonv2',
     addressdetails: '1',
     'accept-language': 'en',
-    ...(params.q ? {
+    ...(pinOnly ? {
+      postalcode: pinOnly,
+      countrycodes: 'in',
+      limit: '5',
+    } : params.q ? {
       q: params.q,
       countrycodes: 'in',
       viewbox: `${TAMIL_NADU_BOUNDS.minLng},${TAMIL_NADU_BOUNDS.maxLat},${TAMIL_NADU_BOUNDS.maxLng},${TAMIL_NADU_BOUNDS.minLat}`,
@@ -224,6 +230,23 @@ async function searchNominatim(params) {
   const data = await response.json();
   const list = Array.isArray(data) ? data : [data];
   let places = list.map(item => mapNominatimItem(item, Boolean(params.q))).filter(Boolean);
+  if (pinOnly && places.length && !places[0].area && !places[0].street) {
+    try {
+      const [lng, lat] = places[0].coordinates;
+      const rev = await searchNominatim({ lat, lon: lng });
+      if (rev.length) {
+        const areaPlace = rev[0];
+        places = [{
+          ...areaPlace,
+          coordinates: places[0].coordinates,
+          area: areaPlace.area || areaPlace.village || areaPlace.city || areaPlace.district || '',
+          village: areaPlace.village || areaPlace.city || '',
+          postalCode: pinOnly,
+          formattedAddress: areaPlace.formattedAddress || `${places[0].city || places[0].district}, ${pinOnly}`,
+        }, ...places.slice(1)];
+      }
+    } catch { /* keep postcode centroid if reverse fails */ }
+  }
   if (params.q && places.length > 1) {
     places = places
       .map((p, idx) => ({ p, s: scorePlaceMatch(p, params.q), idx }))

@@ -3,6 +3,8 @@ import { api } from '../api';
 import { ConfirmAddress } from './LocationPicker';
 import { useDeliveryEvents } from '../useDeliveryEvents';
 
+const LiveTrip = lazy(() => import('../tracking/Trip').then(m => ({ default: m.TripMap })));
+const History = lazy(() => import('../tracking/Trip').then(m => ({ default: m.OrderHistory })));
 const RouteMap = lazy(() => import('./RouteMap'));
 
 function statusLabel(order) {
@@ -237,6 +239,14 @@ export default function OrdersModal({ isOpen, onClose, onOpen, user, latestOrder
                         <button type="button" className="btn btn-ghost" onClick={() => setShowLiveRoute((shown) => !shown)}>
                           {showLiveRoute ? 'Hide directions' : '📡 Show live directions here'}
                         </button>
+                        {trackedOrder.deliveryStatus === 'On the Way' && trackedOrder.timeline?.some(e => e.stage === 'ARRIVING') &&
+                          <div role="status">Your rider is nearby. Keep your delivery OTP ready.</div>}
+                        {!showLiveRoute && (
+                          <Suspense fallback={<p>Loading rider location…</p>}>
+                            <LiveTrip fix={trackedOrder.riderLocation} drop={trackedOrder.customerLocation}
+                              trail={trackedOrder.trail} scope={trackedOrder.orderNumber} />
+                          </Suspense>
+                        )}
                         {showLiveRoute && (
                           <Suspense fallback={<div>Loading map…</div>}>
                             <RouteMap
@@ -264,6 +274,9 @@ export default function OrdersModal({ isOpen, onClose, onOpen, user, latestOrder
               Total: <strong>₹{trackedOrder.total}</strong> · {trackedOrder.paymentMethod} · {trackedOrder.paymentStatus} · Delivering to{' '}
               {trackedOrder.customerInfo?.address}
             </div>
+            <Suspense fallback={null}>
+              <History key={trackedOrder.orderNumber} order={trackedOrder} />
+            </Suspense>
           </div>
         )}
 
@@ -298,7 +311,11 @@ export default function OrdersModal({ isOpen, onClose, onOpen, user, latestOrder
           <p style={{ fontSize: 13, color: 'var(--ink-muted)' }}>No orders placed yet.</p>
         ) : (
           orders.map((order) => (
-            <div className="order-card" key={order._id} onClick={() => setTrackedOrder(order)} style={{ cursor: 'pointer' }}>
+            <div className="order-card" key={order._id} onClick={() => {
+              setTrackedOrder(order);
+              api.trackOrder(order.orderNumber).then(({ order: full }) =>
+                setTrackedOrder(old => old?._id === order._id ? full : old)).catch(err => setError(err.message));
+            }} style={{ cursor: 'pointer' }}>
               <div className="order-top">
                 <strong>#{order.orderNumber}</strong>
                 <span className="status-pill">{statusLabel(order)}</span>

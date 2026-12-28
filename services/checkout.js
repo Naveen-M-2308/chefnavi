@@ -1,12 +1,13 @@
 const Dish = require('../models/Dish');
 const Coupon = require('../models/Coupon');
 const Restaurant = require('../models/Restaurant');
-const { point } = require('../models/GeoPoint');
+const { distance } = require('../models/GeoPoint');
+const { pickupFor, openForDelivery } = require('./restaurantPickup');
 const { check, addressSnapshot } = require('./delivery');
 
 // The cart, payment request and final order must agree on the same total.
 async function checkout(payload, quote = false) {
-  const deliveryLocation = quote ? null : addressSnapshot(payload.deliveryLocation);
+  const deliveryLocation = quote && !payload.deliveryLocation ? null : addressSnapshot(payload.deliveryLocation);
   const { items, customerInfo, paymentMethod, promoCode } = payload;
   check(Array.isArray(items) && items.length && items.length <= 100 && items.every(i => i && Number.isSafeInteger(i.quantity) && i.quantity > 0 && i.quantity <= 100), 'Check cart quantities.');
   if (!quote) check(typeof customerInfo?.name === 'string' && typeof customerInfo.phone === 'string' && customerInfo.name.trim() && customerInfo.phone.trim(), 'Name and phone required.');
@@ -14,6 +15,9 @@ async function checkout(payload, quote = false) {
   check(dishIds.every(id => typeof id === 'string' && /^[a-f0-9]{24}$/i.test(id)), 'Invalid dish.');
   const dbDishes = await Dish.find({ _id: { $in: dishIds } });
   const dishMap = new Map(dbDishes.map((d) => [String(d._id), d]));
+  if (dishMap.size !== new Set(dishIds.map(String)).size) {
+    check(false, 'An item in your cart is no longer available. Please clear your cart and add items again.');
+  }
 
   const orderItems = [];
   let subtotal = 0;
@@ -60,14 +64,17 @@ async function checkout(payload, quote = false) {
   if (!quote) check(['COD','Card','UPI'].includes(paymentMethod), 'Invalid payment method.');
   const resolvedMethod = ['COD', 'Card', 'UPI'].includes(paymentMethod) ? paymentMethod : 'UPI';
 
-  const restaurantId = restaurantIds.size ? [...restaurantIds][0] : null;
-
-  const restaurant = await Restaurant.findOne({ _id: restaurantId, isApproved: { $ne: false } });
-  check(restaurant?.isOpen, 'Restaurant unavailable.', 409);
-  if (!quote) check(point(restaurant.geo) || point(restaurant.pickupLocation),
-    'This kitchen has not set its pickup entrance yet. Please choose another restaurant.', 409);
+  const [restaurantId] = restaurantIds;
+  const restaurant = await Restaurant.findById(restaurantId);
+  check(openForDelivery(restaurant), 'Restaurant unavailable.', 409);
+  const pickupLocation = pickupFor(restaurant);
+  if (!pickupLocation) {
+    throw Object.assign(new Error(`${restaurant.name} is unavailable for delivery until the kitchen confirms its pickup entrance.`),
+      { status: 409, code: 'PICKUP_UNAVAILABLE' });
+  }
+  const deliveryMeters = deliveryLocation ? Math.round(distance(pickupLocation, deliveryLocation)) : null;
   return { deliveryLocation, customerInfo, orderItems, subtotal, normalizedPromo, discount,
-    deliveryFee, tax, total, resolvedMethod, restaurant, restaurantId };
+    deliveryFee, tax, total, resolvedMethod, pickupLocation, deliveryMeters, restaurantId };
 }
 
 module.exports = checkout;

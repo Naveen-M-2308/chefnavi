@@ -6,7 +6,7 @@ const { search, fetchNearbyPois } = require('../services/geocoding');
 const { point, latLng, destinationPoint } = require('../models/GeoPoint');
 const { handler, check, requireOwner, liveStages } = require('../services/delivery');
 
-const routeCache = new Map();
+const { cell, cachedRoute } = require('../services/telemetry');
 
 function encodePolyline6(coords) {
   let prevLat = 0;
@@ -92,7 +92,7 @@ function osrmToValhallaTrip(route) {
 router.use(rateLimit({ windowMs: 60000, max: 40, message: { message: 'Too many lookups. Please wait.' } }));
 
 router.post('/search', optionalAuth, handler(async (req, res) => {
-  check(!req.user || ['customer', 'restaurant', 'admin'].includes(req.user.role), 'Use a customer or kitchen account.', 403);
+  check(!req.user || ['customer', 'restaurant', 'delivery', 'admin'].includes(req.user.role), 'Location search unavailable.', 403);
   const q = String(req.body.q || '').trim();
   const geo = point(req.body);
   check(geo || (q.length >= 3 && q.length <= 220), 'Enter a street, landmark, or city in Tamil Nadu.');
@@ -140,40 +140,33 @@ router.post('/route', optionalAuth, handler(async (req, res) => {
     return res.json(await response.json());
   }
 
-  const cacheKey = `${costing}:${alternates === 2 ? 1 : 0}:${stops.map(s => `${s.lat.toFixed(4)},${s.lon.toFixed(4)}`).join(';')}`;
-  const cached = routeCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < 30000) {
-    return res.json(cached.data);
-  }
+  const key = [costing, alternates === 2, cell({ lat: stops[0].lat, lng: stops[0].lon }),
+    ...stops.slice(1).map(s => [s.lat, s.lon].join(','))].join('/');
+  const payload = await cachedRoute(key, async () => {
+    const osrmBase = (process.env.OSRM_URL || 'https://router.project-osrm.org').replace(/\/$/, '');
+    const profile = costing === 'pedestrian' ? 'foot' : 'driving';
+    const coords = stops.map(s => `${s.lon},${s.lat}`).join(';');
+    const osrmUrl = `${osrmBase}/route/v1/${profile}/${coords}?steps=true&overview=full&geometries=geojson&alternatives=${alternates === 2 ? 'true' : 'false'}`;
+    let response = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      response = await fetch(osrmUrl, {
+        headers: { 'User-Agent': 'ChefNavi/1.0 (https://chefnavi.vercel.app)' },
+        signal: AbortSignal.timeout(15000),
+      }).catch(() => null);
+      if (response?.ok || response?.status === 429) break;
+      if (attempt === 0) await new Promise(r => setTimeout(r, 800));
+    }
+    check(response?.ok, 'Routing failed. Retry later.', response?.status === 429 ? 429 : 503);
+    const data = await response.json();
+    check(data?.code === 'Ok' && Array.isArray(data.routes) && data.routes.length, 'No road route found between these points.', 503);
 
-  const osrmBase = (process.env.OSRM_URL || 'https://router.project-osrm.org').replace(/\/$/, '');
-  const profile = costing === 'pedestrian' ? 'foot' : 'driving';
-  const coords = stops.map(s => `${s.lon},${s.lat}`).join(';');
-  const osrmUrl = `${osrmBase}/route/v1/${profile}/${coords}?steps=true&overview=full&geometries=geojson&alternatives=${alternates === 2 ? 'true' : 'false'}`;
-  let response = null;
-  for (let attempt = 0; attempt < 2; attempt++) {
-    response = await fetch(osrmUrl, {
-      headers: { 'User-Agent': 'ChefNavi/1.0 (https://chefnavi.vercel.app)' },
-      signal: AbortSignal.timeout(15000),
-    }).catch(() => null);
-    if (response?.ok || response?.status === 429) break;
-    if (attempt === 0) await new Promise(r => setTimeout(r, 800));
-  }
-  check(response?.ok, 'Routing failed. Retry later.', response?.status === 429 ? 429 : 503);
-  const data = await response.json();
-  check(data?.code === 'Ok' && Array.isArray(data.routes) && data.routes.length, 'No road route found between these points.', 503);
-
-  const [primary, ...rest] = data.routes;
-  const payload = {
-    trip: osrmToValhallaTrip(primary),
-    alternates: rest.map(r => ({ trip: osrmToValhallaTrip(r) })),
-    provider: 'osrm',
-  };
-  if (routeCache.size >= 150) {
-    const oldest = routeCache.keys().next().value;
-    if (oldest !== undefined) routeCache.delete(oldest);
-  }
-  routeCache.set(cacheKey, { at: Date.now(), data: payload });
+    const [primary, ...rest] = data.routes;
+    return {
+      trip: osrmToValhallaTrip(primary),
+      alternates: rest.map(r => ({ trip: osrmToValhallaTrip(r) })),
+      provider: 'osrm',
+    };
+  });
   res.json(payload);
 }));
 

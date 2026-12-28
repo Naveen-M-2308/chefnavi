@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { buildUrbanRasterStyle, ensureUrbanPoiLayers, tileUrl, vectorStyleUrl } from '../navigation/openRouting';
 import { coordinates, durationLabel } from '../navigation/routeProgress';
 
@@ -30,7 +30,10 @@ function LeafletRouteMap({
     let disposed = false;
     let instance;
     let observer;
-    Promise.all([import('leaflet'), import('leaflet-rotate'), import('leaflet/dist/leaflet.css')]).then(([mod]) => {
+    Promise.all([import('leaflet'), import('leaflet/dist/leaflet.css')]).then(async ([mod]) => {
+      // The rotation plugin reads window.L while loading. On a cold order
+      // opening the rider may never have loaded the dashboard map.
+      await import('leaflet-rotate');
       if (disposed || !element.current?.isConnected) return;
       const leaflet = mod.default || mod;
       instance = leaflet.map(element.current, {
@@ -171,13 +174,12 @@ function glBadgeMarker(maplibregl, map, point, type, title, text, onClick) {
 
 function MapLibreRouteMap({
   directions, origin, originLabel = 'Your location', destinationLabel, view = 'preview',
-  camera = 'overview', onPan, focus, compact = false, pickPin, northUp, zoom, zoomLevel = 18,
+  camera = 'overview', onPan, focus, compact = false, pickPin, northUp, zoom, zoomLevel = 18, onMapFailure,
 }) {
   const { end, route, routes, setChosen } = directions;
   const element = useRef(null);
   const [glState, setGlState] = useState(null);
-  const [styleReady, setStyleReady] = useState(false);
-  const [tileError, setTileError] = useState(false);
+  const [routeSource, setRouteSource] = useState(null);
   const riderRef = useRef(null);
   const start = coordinates(origin);
   const moving = view === 'navigate';
@@ -206,6 +208,7 @@ function MapLibreRouteMap({
         instance.addControl(new gl.FullscreenControl(), 'top-right');
       }
       const ensureRouteLayers = () => {
+        if (disposed) return;
         ensureUrbanPoiLayers(instance);
         if (!instance.getSource('cn-routes')) {
           instance.addSource('cn-routes', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
@@ -234,25 +237,27 @@ function MapLibreRouteMap({
             paint: { 'line-color': '#2563eb', 'line-width': 5.5 },
           });
         }
-        setStyleReady(true);
+        // A raster fallback replaces the GeoJSON source. Re-apply the route
+        // even if the directions themselves have not changed.
+        setRouteSource(instance.getSource('cn-routes'));
       };
-      instance.on('load', ensureRouteLayers);
-      instance.on('styledata', ensureRouteLayers);
+      instance.on('style.load', ensureRouteLayers);
+      instance.on('webglcontextlost', onMapFailure);
       instance.on('error', (ev) => {
-        if (!usingRaster && (!ev?.sourceId || ev?.error?.status >= 400)) {
+        if (!disposed && !usingRaster && (!ev?.sourceId || ev?.error?.status >= 400)) {
           usingRaster = true;
-          setTileError(false);
-          try { instance.setStyle(buildUrbanRasterStyle()); } catch { setTileError(true); }
+          try { instance.setStyle(buildUrbanRasterStyle(), { diff: false }); } catch { onMapFailure(); }
         }
       });
       observer = new ResizeObserver(() => instance.resize());
       observer.observe(element.current);
       setGlState({ map: instance, maplibregl: gl });
-    });
+    }).catch(() => { if (!disposed) onMapFailure(); });
     return () => {
       disposed = true;
       observer?.disconnect();
-      setStyleReady(false);
+      instance?.off('webglcontextlost', onMapFailure);
+      setRouteSource(null);
       instance?.remove();
       setGlState(null);
     };
@@ -301,9 +306,8 @@ function MapLibreRouteMap({
   }, [map, maplibregl, end?.lat, end?.lng, destinationLabel]);
 
   useEffect(() => {
-    if (!map || !maplibregl || !styleReady) return;
-    const src = map.getSource('cn-routes');
-    if (!src) return;
+    if (!map || !maplibregl || !routeSource || map.getSource('cn-routes') !== routeSource) return;
+    const src = routeSource;
     if (!route || view === 'place') {
       src.setData({ type: 'FeatureCollection', features: [] });
       return;
@@ -327,7 +331,18 @@ function MapLibreRouteMap({
     });
     src.setData({ type: 'FeatureCollection', features });
     return () => { markers.forEach(m => m.remove()); };
-  }, [map, maplibregl, styleReady, route, routes, view, compact, moving, setChosen]);
+  }, [map, maplibregl, routeSource, route, routes, view, compact, moving, setChosen]);
+
+  // DOM markers can be visible even when WebGL has stopped drawing the road
+  // geometry. Keep the current route and controls in the existing 2D renderer.
+  useEffect(() => {
+    if (!map || !route || view === 'place' || camera === 'free') return;
+    const timer = setTimeout(() => {
+      if (!map.getLayer('cn-route-active') ||
+        !map.queryRenderedFeatures({ layers: ['cn-route-active'] }).length) onMapFailure();
+    }, 5000);
+    return () => clearTimeout(timer);
+  }, [map, route, view, camera, onMapFailure]);
 
   useEffect(() => {
     if (map && zoom) map.setZoom(map.getZoom() + zoom.delta);
@@ -368,21 +383,17 @@ function MapLibreRouteMap({
     if (map && focus) map.easeTo({ center: [focus.point.lng, focus.point.lat], zoom: 17 });
   }, [map, focus]);
 
-  return (
-    <>
-      <div className="cn-map-canvas" ref={element} aria-label={originLabel + ' to ' + destinationLabel} />
-      {tileError && <small className="cn-tile-error" role="status">Some map tiles could not load.</small>}
-    </>
-  );
+  return <div className="cn-map-canvas" ref={element} aria-label={originLabel + ' to ' + destinationLabel} />;
 }
 
 export default function OpenRouteMap(props) {
-  const [glSupported] = useState(() => {
+  const [glSupported, setGlSupported] = useState(() => {
     try {
       const c = document.createElement('canvas');
       return !!(window.WebGL2RenderingContext && c.getContext('webgl2')) ||
         !!(window.WebGLRenderingContext && c.getContext('webgl'));
     } catch { return false; }
   });
-  return glSupported ? <MapLibreRouteMap {...props} /> : <LeafletRouteMap {...props} />;
+  const onMapFailure = useCallback(() => setGlSupported(false), []);
+  return glSupported ? <MapLibreRouteMap {...props} onMapFailure={onMapFailure} /> : <LeafletRouteMap {...props} />;
 }

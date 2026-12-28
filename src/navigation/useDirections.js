@@ -50,7 +50,8 @@ export function useDirections(origin, destination, { mode = 'TWO_WHEELER', stop 
   const [chosen, setChosen] = useState(0);
   const [reroute, refresh] = useState(0);
   const target = typeof destination === 'string' ? destination.trim() : coordinates(destination);
-  const key = JSON.stringify([target, mode, stop, retryId, enabled, orderNumber]);
+  const pinnedOrigin = origin?.source === 'manual' ? [origin.lng, origin.lat] : null;
+  const key = JSON.stringify([target, mode, stop, retryId, enabled, orderNumber, pinnedOrigin]);
   const current = result.key === key ? result : {};
   const routes = current.routes || [];
   const route = routes[chosen] || routes[0];

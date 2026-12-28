@@ -19,7 +19,7 @@ async function request(method, url, data, params, headers) {
       window.dispatchEvent(new Event('session-expired'));
     }
     const msg = err.response?.data?.message || err.message || 'Request failed';
-    throw new Error(msg);
+    throw Object.assign(new Error(msg), { code: err.response?.data?.code });
   }
 }
 

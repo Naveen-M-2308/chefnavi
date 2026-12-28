@@ -111,6 +111,14 @@ test('Checkout, permissions, sessions and signed gateway notifications', async t
       assert.equal(created.amount, 16600);
     }
     assert.equal(clientRequests, 1);
+    const profile = '/restaurants/me/profile';
+    const { restaurant } = await api(restaurantToken, 'GET', '/restaurants/me/dashboard');
+    await api(restaurantToken, 'PUT', profile, { pickupLocation: null });
+    const unavailable = await api(customer, 'POST', '/create-order', body, 409);
+    assert.equal(unavailable.code, 'PICKUP_UNAVAILABLE');
+    await api(restaurantToken, 'PUT', profile, { pickupLocation: restaurant.pickupLocation });
+    assert.equal((await api(customer, 'POST', '/create-order', body)).order_id, proof.order_id);
+    assert.equal(clientRequests, 1);
     const other = await account('customer', { email: 'other@example.test' });
     await api(other, 'POST', '/orders', post, 402);
     await api(customer, 'POST', '/orders', { ...post, deliveryLocation: { ...post.deliveryLocation, coordinates: [77,11] } }, 402);

@@ -1,4 +1,15 @@
 .address-picker { display:grid; gap:10px; margin:14px 0; font-size:14px; }
+.pickup-entrance { display:grid; gap:12px; margin-bottom:18px; overflow-wrap:anywhere; }
+.pickup-heading,.pickup-actions,.pickup-heading h4 { display:flex; align-items:center; gap:10px; flex-wrap:wrap; }
+.pickup-heading { justify-content:space-between; }
+.pickup-heading h4,.pickup-entrance p { margin:0; }
+.pickup-heading svg { color:var(--nonveg); font-size:22px; }
+.pickup-heading span,.pickup-entrance output { font-size:14px; color:var(--ink-muted); font-weight:600; }
+.pickup-entrance output { font-variant-numeric:tabular-nums; }
+.pickup-entrance label { display:grid; gap:6px; font-size:14px; }
+.pickup-entrance input { width:100%; min-width:0; padding:12px; border:1px solid var(--border); border-radius:10px; color:var(--ink); background:var(--bg); }
+.pickup-actions button { white-space:normal; }
+.pickup-warning { display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:12px; }
 .address-picker input:not([type=checkbox]) { width:100%; padding:10px; color:var(--ink); border-radius:10px; border:1px solid var(--border); background:var(--bg); }
 .address-picker input[type=checkbox] { width:auto; }
 .address-picker small { color:var(--ink-muted); }

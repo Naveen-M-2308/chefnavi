@@ -4,7 +4,7 @@ import { api } from '../api';
 import { useRiderLocation } from '../navigation/useRiderLocation';
 import { useDeliveryEvents } from '../useDeliveryEvents';
 import { PinMap } from './LocationPicker';
-import LocationPicker from './LocationPicker';
+import EntranceMap from './EntranceMap';
 import { distanceLabel } from '../navigation/routeProgress';
 import './delivery.css';
 
@@ -41,7 +41,7 @@ function Offer({ item, now, busy, accept, decline, open }) {
     <button className="rider-trip" onClick={() => open(item._id)}>
       <span>Pickup · {distanceLabel(item.pickupMeters)}</span>
       <strong>{item.restaurant.name}</strong>
-      <small>{item.restaurant.address}, {item.restaurant.city}</small>
+      <small>{item.pickupLocation?.formattedAddress || [item.restaurant.address, item.restaurant.city].filter(Boolean).join(', ')}</small>
       <span>Delivery · {distanceLabel(item.deliveryMeters)}</span>
       <strong>{item.customerInfo.city}</strong>
       <small>Approx. {distanceLabel(item.totalMeters)} total · {item.estimatedMinutes} min · {item.paymentMethod}</small>
@@ -68,7 +68,7 @@ function Trips({ list, open, empty }) {
 }
 
 export default function DeliveryDashboard({ onClose, onLogout, practice = false }) {
-  const [showManualPin, setShowManualPin] = useState(false);
+  const [pinOrigin, setPinOrigin] = useState(null);
   const [tab, setTab] = useState('deliveries');
   const [data, setData] = useState(null);
   const [profile, setProfile] = useState(null);
@@ -90,10 +90,17 @@ export default function DeliveryDashboard({ onClose, onLogout, practice = false 
   const active = orders.filter(activeOrder);
   const completed = orders.filter(o => o.status === 'Delivered');
   const online = Boolean(data && data.partner.status !== 'Offline');
-  const location = useRiderLocation(online, load, active[0]?.deliveryStatus);
-  const { point, gpsError, syncError } = location;
+  const [tryingGps, setTryingGps] = useState(false);
+  const manualFix = online && data.partner.locationSource === 'manual' ?
+    { ...data.partner.location, timestamp: Date.parse(data.partner.lastFix), source: 'manual' } : null;
+  const gps = useRiderLocation(online, load, active[0]?.deliveryStatus, !data || (!!manualFix && !tryingGps));
+  const { point, gpsError, syncError } = gps;
+  const activePoint = manualFix || point;
+  const hasGpsError = manualFix ? '' : gpsError;
+  const location = { point: activePoint, gpsError: hasGpsError, syncError, retry: retryGps,
+    pin: (origin = activePoint) => { setJoining(false); setPinOrigin(origin || {}); }, manual: !!manualFix };
   const now = clock + (data?.skew || 0);
-  const available = online && point && !gpsError && !syncError && !active.length ?
+  const available = online && data.eligible && activePoint && !hasGpsError && !syncError && !active.length ?
     data.availableOrders.filter(o => Date.parse(o.expiresAt) > now) : [];
   const offer = available.find(o => o._id === selectedId);
   const selected = offer || orders.find(o => o._id === selectedId && o.status !== 'Cancelled');
@@ -124,6 +131,7 @@ export default function DeliveryDashboard({ onClose, onLogout, practice = false 
       const received = Date.now();
       setClock(received);
       setData({ ...res, skew: res.serverTime - received });
+      if (res.partner.locationSource !== 'manual') setTryingGps(false);
       const unseen = res.availableOrders.filter(item => !seen.current.has(item.offerId));
       if (unseen.length) {
         unseen.forEach(item => seen.current.add(item.offerId));
@@ -201,11 +209,34 @@ export default function DeliveryDashboard({ onClose, onLogout, practice = false 
     });
   }
 
+  function retryGps() {
+    if (manualFix) setTryingGps(true);
+    gps.retry();
+  }
+
+  useEffect(() => {
+    if (!tryingGps || !gpsError) return;
+    setTryingGps(false);
+    notify('GPS unavailable. Your manual pin is still selected.');
+  }, [tryingGps, gpsError]);
+
+  function confirmManualPin(value) {
+    const [lng, lat] = value.coordinates || [value.lng, value.lat];
+    setPinOrigin(null);
+    setJoining(false);
+    setTryingGps(false);
+    save(async () => {
+      const result = await api.riderStatus(true, { source: 'manual', lat, lng });
+      setData(old => ({ ...old, partner: result.partner }));
+      notify('Manual pin saved. Update it as you move.');
+    });
+  }
+
   function toggleAvailability() {
     if (joining) return setJoining(false);
     if (online) return setAvailability(false);
-    if (point && !gpsError && Math.abs(Date.now() - point.timestamp) < 55000) {
-      return setAvailability(true, point);
+    if (activePoint && !hasGpsError && Math.abs(Date.now() - activePoint.timestamp) < 55000) {
+      return setAvailability(true, activePoint);
     }
     setActionError('');
     setJoining(true);
@@ -306,7 +337,7 @@ export default function DeliveryDashboard({ onClose, onLogout, practice = false 
         </button>
       </header>
       <section className="rider-map">
-        {point ? <PinMap fix={point} accuracy={point.accuracy} /> :
+        {activePoint ? <PinMap fix={activePoint} accuracy={activePoint.accuracy} /> :
           <div className="rider-location-help">
             <div>
               <MdMyLocation aria-hidden="true" />
@@ -320,9 +351,9 @@ export default function DeliveryDashboard({ onClose, onLogout, practice = false 
           </div>}
         <div className="gps-status" role="status">
           <MdMyLocation />
-          <span>{gpsError || syncError || (point ? 'GPS ±' + Math.ceil(point.accuracy) + ' m · ' +
-            new Date(point.timestamp).toLocaleTimeString() : joining ? 'Checking GPS to go online…' : 'Waiting for GPS…')}</span>
-          <button onClick={location.retry}>{gpsError || syncError ? 'Retry' : 'Refresh'}</button>
+          <span>{hasGpsError || syncError || (activePoint ? (manualFix ? 'Manual pin · ' : 'GPS ±' + Math.ceil(activePoint.accuracy) + ' m · ') +
+            new Date(activePoint.timestamp).toLocaleTimeString() : joining ? 'Checking GPS to go online…' : 'Waiting for GPS…')}</span>
+          <button onClick={retryGps}>{manualFix ? 'Use GPS' : gpsError || syncError ? 'Retry' : 'Refresh'}</button>
         </div>
       </section>
       <aside className={'rider-sheet' + (expanded ? ' expanded' : '') + (tab === 'deliveries' && available.length ? ' incoming' : '')}>
@@ -336,7 +367,7 @@ export default function DeliveryDashboard({ onClose, onLogout, practice = false 
           {!data ? <div className="rider-skeleton" aria-label="Loading deliveries" /> : <>
             <div className="rider-line"><h1>{tab === 'deliveries' ? 'Hi, ' + data.partner.name.split(' ')[0] :
               tab === 'alerts' ? 'Notifications' : tabs.find(item => item[0] === tab)[1]}</h1>
-              <small>{data.config.radiusKm} km radius</small>
+              <small>{data.config?.radiusKm > 0 ? data.config.radiusKm + ' km radius' : 'All delivery zones'}</small>
             </div>
             {['deliveries','earnings'].includes(tab) && <div className="rider-kpis">
               <span>Today’s earnings<b>₹{metrics.todayEarnings}</b></span>
@@ -344,38 +375,20 @@ export default function DeliveryDashboard({ onClose, onLogout, practice = false 
             </div>}
             {tab === 'deliveries' && <>
               {active.length > 0 && <Trips list={active} open={open} />}
+              <div className="manual-origin">
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => location.pin()} disabled={busy}>
+                  {manualFix ? 'Update my pin' : 'Pin my location manually'}
+                </button>
+                {manualFix && <small>{!active.length && !data.eligible ? 'Confirm your pin again to receive orders.' :
+                  'Use GPS for live tracking. Confirm your pin every 15 min for new offers.'}</small>}
+              </div>
               <h2>Available orders · Self-accept</h2>
               {available.map(item => <Offer key={item.offerId} {...{ item, now, busy, accept, decline, open }} />)}
               {!available.length && <p className="rider-empty">{active.length ? 'Complete your current delivery to receive more orders.' :
                 joining ? 'Waiting for a fresh location to go online.' :
-                !online ? gpsError ? 'You are offline. Check location access, then tap Go online.' :
-                  'Go online to receive nearby orders.' : !point || !data.eligible ?
-                  'Waiting for a recent GPS fix.' : 'Listening for orders ready for pickup within ' + data.config.radiusKm + ' km.'}</p>}
-              {(!point || !data.eligible || gpsError) && (
-                <div style={{ marginTop: 10 }}>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowManualPin((v) => !v)}>
-                    📍 {showManualPin ? 'Hide Location Picker' : 'Pin My Location Manually'}
-                  </button>
-                  {showManualPin && (
-                    <div style={{ marginTop: 8 }}>
-                      <LocationPicker
-                        value={{ lat: point?.lat, lng: point?.lng }}
-                        onChange={async (loc) => {
-                          if (Number.isFinite(loc.lat) && Number.isFinite(loc.lng)) {
-                            const pt = { lat: loc.lat, lng: loc.lng, accuracy: 50, timestamp: Date.now() };
-                            try {
-                              await api.patch('/delivery/me/location', pt);
-                              await api.patch('/delivery/me/status', { status: 'Online' }).catch(() => {});
-                              setShowManualPin(false);
-                              load();
-                            } catch { /* ignore */ }
-                          }
-                        }}
-                      />
-                    </div>
-                  )}
-                </div>
-              )}
+                !online ? hasGpsError ? 'Pin your location to go online, or retry GPS.' :
+                  'Go online to receive nearby orders.' : !activePoint || !data.eligible ?
+                  manualFix ? 'Waiting for a current pin.' : 'Waiting for a recent GPS fix.' : data.config?.radiusKm > 0 ? 'Listening for orders ready for pickup within ' + data.config.radiusKm + ' km.' : 'Listening for orders ready for pickup.'}</p>}
             </>}
             {tab === 'active' && <Trips open={open} list={active} empty="Your accepted deliveries will appear here." />}
             {tab === 'history' && <Trips open={open} list={completed} empty="No completed deliveries yet." />}
@@ -418,6 +431,8 @@ export default function DeliveryDashboard({ onClose, onLogout, practice = false 
       </aside>
       <nav className="rider-tabs">{tabs.map(([key,title,Icon]) => <button key={key} aria-pressed={tab === key}
         onClick={() => { setTab(key); setExpanded(key !== 'deliveries'); }}><Icon />{title}</button>)}</nav>
+      {pinOrigin && <EntranceMap rider online={online} value={pinOrigin}
+        onConfirm={confirmManualPin} onClose={() => setPinOrigin(null)} />}
       {selected && (
         <Suspense fallback={<div className="overlay center" role="status">Opening order…</div>}>
           <OrderNavigation key={selected._id + (isDrop(selected) ? '-delivery' : '-pickup')}

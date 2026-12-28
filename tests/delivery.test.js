@@ -78,16 +78,15 @@ test('Delivery dispatch and checkout', { timeout: 300000 }, async t => {
   await checkout(30);
   const far = await checkout(30.1);
   const list = (await dashboard(a)).availableOrders;
-  await t.test('5, 15 and exactly 30 km sorted, 30.1 km excluded, offers redacted', async () => {
-    assert.deepEqual(list.map(o => Math.round(o.pickupMeters)), [5000,15000,30000]);
+  await t.test('5, 15, 30 and 30.1 km sorted without 30 km cap, offers redacted', async () => {
+    assert.deepEqual(list.map(o => Math.round(o.pickupMeters)), [5000,15000,30000,30100]);
     assert.ok(!list[0].customerInfo.phone && !list[0].deliveryLocation);
-    await api(a, 'POST', root + far.order._id + '/accept', {}, 409);
   });
   await t.test('decline and timeout release only that rider’s offer', async () => {
     await api(a, 'POST', root + second.order._id + '/decline', {});
-    await Offer.updateOne({ _id: list.at(-1).offerId }, { expiresAt: new Date(0) });
-    assert.equal((await dashboard(a)).availableOrders.length, 1);
-    assert.equal((await dashboard(b)).availableOrders.length, 3);
+    await Offer.updateOne({ _id: list[2].offerId }, { expiresAt: new Date(0) });
+    assert.equal((await dashboard(a)).availableOrders.length, 2);
+    assert.equal((await dashboard(b)).availableOrders.length, 4);
   });
   const path = root + order._id;
   const responses = await Promise.all([a,b].map(token => api(token, 'POST', path + '/accept', {}, 0)));

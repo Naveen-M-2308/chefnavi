@@ -11,8 +11,8 @@ const { validateObjectId, authLimiter } = require('../middleware/security');
 const router = express.Router();
 const { handler, check, changeKitchen } = require('../services/delivery');
 const { changed } = require('../services/realtime');
-const { point } = require('../models/GeoPoint');
-const { normalizeIndianPhone, validateTamilNaduPinCode, isWithinTamilNadu } = require('../services/restaurantValidation');
+const { restaurantView, pickupChanges, fillMissingPickups } = require('../services/restaurantPickup');
+const { normalizeIndianPhone, validateTamilNaduPinCode } = require('../services/restaurantValidation');
 const { MAX_IMAGE_BYTES, detectImageType, uploadSingleImageMiddleware, uploadImageBuffer, destroyImageAsset } = require('../services/imageUpload');
 
 const menuFields = ['name', 'description', 'category', 'price', 'originalPrice', 'prepTime',
@@ -24,6 +24,9 @@ function kitchenView(o) {
     customerInfo: { name: o.customerInfo.name, address: o.customerInfo.city } };
   if (o.status === 'Out for Delivery' && ['Pending Assignment', 'Order Accepted', 'Going to Restaurant', 'Reached Restaurant'].includes(o.deliveryStatus)) {
     view.pickupOtp = o.pickupOtp;
+    if (o.deliveryPartner?.partnerId && o.riderLocation?.updatedAt > new Date(Date.now() - 90000)) {
+      view.approach = { pickup: require('../models/GeoPoint').latLng(o.pickupLocation), fix: o.riderLocation };
+    }
   }
   return view;
 }
@@ -34,8 +37,7 @@ router.get('/', async (_req, res) => {
     const restaurants = await Restaurant.find({ isApproved: { $ne: false }, applicationStatus: { $nin: ['rejected', 'suspended'] } })
       .select('-owner -fssaiNumber -rejectionReason -rejectedBy -approvalHistory')
       .sort({ rating: -1 });
-    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-    res.json({ restaurants });
+    res.json({ restaurants: restaurants.map(restaurantView) });
   } catch (err) {
     res.status(500).json({ message: 'Failed to load restaurants.', error: err.message });
   }
@@ -143,7 +145,7 @@ router.get('/me/dashboard', async (req, res) => {
       .reduce((sum, o) => sum + (o.total || 0), 0);
 
     res.json({
-      restaurant,
+      restaurant: restaurantView(restaurant),
       stats: {
         totalDishes: dishes.length,
         totalOrders: orders.length,
@@ -171,28 +173,17 @@ router.put('/me/profile', async (req, res) => {
       if (!cleanPhone) return res.status(400).json({ message: 'Enter a valid 10-digit Indian mobile number (+91).' });
       update.phone = cleanPhone;
     }
-    if (req.body.pickupLocation) {
-      const geo = point(req.body.pickupLocation);
-      if (!geo && (req.body.pickupLocation.lat != null || req.body.pickupLocation.lng != null)) {
-        return res.status(400).json({ message: 'Invalid pickup coordinates.' });
-      }
-      if (geo && !isWithinTamilNadu(req.body.pickupLocation)) {
-        return res.status(400).json({ message: 'Pickup coordinates must be within Tamil Nadu service area.' });
-      }
-      update.pickupLocation = req.body.pickupLocation;
-      update.geo = geo;
-    }
+    Object.assign(update, pickupChanges(req.body));
     const restaurant = await Restaurant.findByIdAndUpdate(
       req.user.restaurantId,
       update,
       { returnDocument: 'after', runValidators: true }
     );
-    if (update.geo) {
-      await Order.updateMany({ restaurant: restaurant._id, status: { $in: ['Placed','Preparing','Out for Delivery'] },
-        pickupLocation: null }, { pickupLocation: update.geo });
-    }
-    res.json({ restaurant });
+    if (!restaurant) return res.status(404).json({ message: 'Restaurant profile not found.' });
+    if (update.geo) await fillMissingPickups(restaurant);
+    res.json({ restaurant: restaurantView(restaurant) });
   } catch (err) {
+    if (err.status === 400) return res.status(400).json({ message: err.message });
     res.status(400).json({ message: 'Failed to update restaurant profile.', error: err.message });
   }
 });
@@ -360,8 +351,8 @@ router.get('/:id', validateObjectId, async (req, res) => {
       Dish.find({ restaurant: restaurant._id, inStock: true }),
       Review.find({ restaurant: restaurant._id }).populate('user', 'name').sort({ createdAt: -1 }),
     ]);
-    res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-    res.json({ restaurant, dishes, reviews });
+    const view = restaurantView(restaurant);
+    res.json({ restaurant: view, dishes: dishes.map(dish => ({ ...dish.toObject(), deliveryAvailable: view.deliveryAvailable })), reviews });
   } catch (err) {
     res.status(500).json({ message: 'Failed to load restaurant.', error: err.message });
   }

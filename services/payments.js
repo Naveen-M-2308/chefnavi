@@ -5,7 +5,7 @@ const Order = require('../models/Order');
 const checkout = require('./checkout');
 const { check, hash, stamp } = require('./delivery');
 const { JWT_SECRET } = require('../middleware/auth');
-const { latLng, point } = require('../models/GeoPoint');
+const { latLng } = require('../models/GeoPoint');
 const { changed } = require('./realtime');
 
 function gateway() {
@@ -45,7 +45,7 @@ function guestProof(key) {
 
 async function snapshot(req, { key, digest }) {
   const { deliveryLocation, customerInfo, orderItems, subtotal, normalizedPromo, discount,
-    deliveryFee, tax, total, resolvedMethod, restaurant, restaurantId } = await checkout(req.body);
+    deliveryFee, tax, total, resolvedMethod, pickupLocation, restaurantId } = await checkout(req.body);
   check(req.body.expectedTotal === total || (resolvedMethod === 'COD' && req.body.expectedTotal == null),
     'Cart prices changed. Review the total before ordering.', 409);
   check(Number.isSafeInteger(Math.round(total * 100)) && total >= 1, 'Check the order total.');
@@ -55,7 +55,7 @@ async function snapshot(req, { key, digest }) {
     customerInfo: { name: customerInfo.name.trim(), phone: customerInfo.phone.trim(), address: deliveryLocation.formattedAddress,
       city: deliveryLocation.city, notes: String(customerInfo.notes || '').trim() },
     items: orderItems, restaurant: restaurantId, customerLocation: latLng(deliveryLocation), deliveryLocation,
-    pickupLocation: point(restaurant.geo) || point(restaurant.pickupLocation),
+    pickupLocation,
     promoCode: normalizedPromo, discount, subtotal, deliveryFee, tax, total, paymentMethod: resolvedMethod,
   };
 }
@@ -96,6 +96,13 @@ async function start(req) {
   check(process.env.NODE_ENV !== 'production' || process.env.RAZORPAY_WEBHOOK_SECRET,
     'Online payments need a configured webhook. Please use COD.', 503);
   let attempt = await Attempt.findById(id.key);
+  if (attempt?.draft) {
+    // A payment dialog may be reopened after a menu or pickup change.
+    // Revalidate before offering payment, without rewriting a bound draft.
+    matching(attempt.digest === id.digest);
+    const current = await snapshot(req, id);
+    matching(String(attempt.draft.restaurant) === current.restaurant);
+  }
   if (!attempt) {
     const draft = await snapshot(req, id);
     try {

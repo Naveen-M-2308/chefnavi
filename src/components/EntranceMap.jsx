@@ -173,6 +173,8 @@ async function maplibreMap(element, initial, select, label, centerPin, onPoiSele
         if (!marker) {
           const el = document.createElement('div');
           el.className = 'pickup-dot';
+          el.style.width = '32px';
+          el.style.height = '44px';
           el.innerHTML = '<svg viewBox="0 0 32 44" aria-hidden="true"><path fill="#d93025" d="M16 44C13 33 1 27 1 16a15 15 0 1 1 30 0c0 11-12 17-15 28Z"/><circle fill="#fff" cx="16" cy="16" r="6"/></svg>';
           marker = new maplibregl.Marker({ element: el, draggable: !!select, anchor: 'bottom' })
             .setLngLat([pt.lng, pt.lat]).addTo(map);
@@ -435,7 +437,7 @@ async function lookup(input, useOpen, sessionToken) {
   });
 }
 
-export default function EntranceMap({ value, onConfirm, onClose, pickup = false }) {
+export default function EntranceMap({ value, onConfirm, onClose, pickup = false, rider = false, online = false }) {
   const dialog = useRef(null);
   const version = useRef(0);
   const debounceTimer = useRef(null);
@@ -451,11 +453,13 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
   const [matches, setMatches] = useState([]);
   const [pin, setPin] = useState(() => entrance(value));
   const [method, setMethod] = useState(value.selectionMethod || 'map_pin');
-  const [place, setPlace] = useState(null);
+  const [place, setPlace] = useState(pickup && value.formattedAddress ? value : null);
   const [finding, setFinding] = useState(false);
   const [selectedPoi, setSelectedPoi] = useState(null);
   const [referenceLandmark, setReferenceLandmark] = useState(value.landmark || '');
-  const [message, setMessage] = useState('Move the map under the pin, search, or use GPS.');
+  const [message, setMessage] = useState(rider ? 'Pin where you are now. This point stays fixed until you move it or enable GPS.' : pickup
+    ? 'Tap the entrance or use GPS, then drag the marker to the handoff point.'
+    : 'Move the map under the pin, search, or use GPS.');
   useLayoutEffect(() => {
     const el = dialog.current;
     el.showModal();
@@ -466,7 +470,7 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
     };
   }, []);
 
-  const outside = !pickup && pin && (!isWithinTamilNadu(pin.lat, pin.lng) ||
+  const outside = !rider && pin && (!isWithinTamilNadu(pin.lat, pin.lng) ||
     (place?.state && !/tamil\s*nadu|தமிழ்நாடு/i.test(place.state)));
 
   async function places(input) {
@@ -503,6 +507,10 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
     setSearching(false);
     setMethod(how);
     setPlace(match || null);
+    if (rider) {
+      setMessage('Confirm your current position. Manual pins do not share live GPS.');
+      return;
+    }
     setMessage(
       how === 'gps'
         ? input.accuracy > 100
@@ -511,7 +519,6 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
         : 'Check the pin is on the correct entrance before confirming.'
     );
     // A reverse lookup may suggest address text, but never moves a pin or overrides a newer selection.
-    if (pickup) return;
     setResolving(true);
     const runReverse = () => places(pt).then(list => {
       if (id !== version.current) return;
@@ -524,11 +531,12 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
       }
       if (meters(pt, entrance(best)) > 35) details.houseNumber = '';
       setPlace(details);
-      if (details.locationType && details.locationType !== 'ROOFTOP' && !details.houseNumber) {
+      if (!pickup && details.locationType && details.locationType !== 'ROOFTOP' && !details.houseNumber) {
         setMessage('Approximate street address found. Add door/building details in the form below.');
       }
     }).catch(() => {
-      if (id === version.current) setMessage('Pin selected. Check the street, city and PIN code in the address form.');
+      if (id === version.current) setMessage(pickup ? 'Pin selected. Check the pickup address before saving.' :
+        'Pin selected. Check the street, city and PIN code in the address form.');
     }).finally(() => { if (id === version.current) setResolving(false); });
 
     if (how === 'map_drag') {
@@ -566,7 +574,7 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
     setMatches([]);
     setMessage('Looking for places…');
     try {
-      const list = (await places({ q: !pickup && !/tamil\s*nadu/i.test(q) && q.length < 199 ? q + ', Tamil Nadu, India' : q })).filter(entrance);
+      const list = (await places({ q: !/tamil\s*nadu/i.test(q) && q.length < 199 ? q + ', Tamil Nadu, India' : q })).filter(entrance);
       if (id !== version.current) return;
       setMatches(list);
       setMessage(list.length ? 'Select a result and check the entrance.' : 'No matches. Try a nearby street or use GPS.');
@@ -576,11 +584,15 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
   }
   function confirm() {
     if (!pin || searchPending || outside || resolving || searching || finding) return;
+    if (rider) return onConfirm({ coordinates: [pin.lng, pin.lat] });
     if (!changed) return onConfirm({ ...value, confirmed: true });
     const details = {};
     const previous = entrance(value);
     const moved = previous && meters(pin, previous) > 35;
-    if (!pickup) {
+    if (pickup) {
+      details.formattedAddress = place?.formattedAddress ||
+        [place?.street, place?.village, place?.city, place?.postalCode].filter(Boolean).join(', ');
+    } else {
       for (const key of ['street','village','city','district','state','taluk','postalCode','houseNumber','buildingName','premise','subpremise','country','placeId','plusCode']) {
         const text = key === 'village' ? place?.village || place?.area : place?.[key];
         details[key] = String(text || (!moved && value[key]) || '').trim();
@@ -598,7 +610,7 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
       onClick={e => e.stopPropagation()} onSubmit={e => e.stopPropagation()}>
       <div className="entrance-top">
         <div className="entrance-row">
-          <strong>{pickup ? 'Pin Pickup Location' : 'Pin Delivery Location'}</strong>
+          <strong>{rider ? 'Pin my location' : pickup ? 'Pin Pickup Location' : 'Pin Delivery Location'}</strong>
           <button type="button" className="close-btn" aria-label="Close map" onClick={onClose}><MdClose /></button>
         </div>
         <form role="search" className="entrance-search" onSubmit={search}>
@@ -611,10 +623,11 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
       </div>
       <div className="entrance-canvas">
         <PinMap fix={pin} accuracy={accuracy} satellite={satellite} label="Entrance map" onSelect={select}
-          onPoiSelect={setSelectedPoi} useOpen={useOpen} centerPin onFallback={() => setOpen(true)} />
-        <div className="center-pin-overlay pickup-dot" aria-hidden="true">
+          onPoiSelect={poi => (pickup || rider) && poi.location ? select(poi.location, 'map_click') : setSelectedPoi(poi)}
+          useOpen={useOpen} centerPin={!pickup} onFallback={() => setOpen(true)} />
+        {!pickup && <div className="center-pin-overlay pickup-dot" aria-hidden="true">
           <svg viewBox="0 0 32 44" width="34" height="46"><path fill="#d93025" d="M16 44C13 33 1 27 1 16a15 15 0 1 1 30 0c0 11-12 17-15 28Z"/><circle fill="#fff" cx="16" cy="16" r="6"/></svg>
-        </div>
+        </div>}
         <button className="entrance-layer" type="button" onClick={() => setSatellite(x => !x)}>
           {satellite ? 'Roadmap' : 'Hybrid'}
         </button>
@@ -644,12 +657,12 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
       </div>
       <div className="entrance-bottom">
         <div className="entrance-row">
-          <span>{pin ? <><MdLocationOn /> {pin.lat.toFixed(6)}, {pin.lng.toFixed(6)}</> : 'No entrance selected'}</span>
-          <button type="button" className="btn btn-ghost btn-sm" disabled={finding} onClick={locate}>
+          <span>{pin ? <><MdLocationOn /> {pin.lat.toFixed(6)}, {pin.lng.toFixed(6)}</> : rider ? 'Select your position' : 'No entrance selected'}</span>
+          {!rider && <button type="button" className="btn btn-ghost btn-sm" disabled={finding} onClick={locate}>
             <MdMyLocation /> {finding ? 'Locating…' : 'Use my GPS'}
-          </button>
+          </button>}
         </div>
-        {pin && !place && !pickup && !resolving && !finding && !outside && changed &&
+        {pin && !rider && !place && !resolving && !finding && !outside && changed &&
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => select({ ...pin, accuracy }, method)}>
             Retry address lookup
           </button>}
@@ -657,7 +670,7 @@ export default function EntranceMap({ value, onConfirm, onClose, pickup = false 
         <small role="status">{outside ? 'Delivery is available only within Tamil Nadu.' :
           resolving ? 'Finding the address for this pin…' : message}</small>
         <button type="button" className="btn btn-primary" disabled={!pin || searchPending || finding || resolving || searching || !!outside} onClick={confirm}>
-          {pickup ? 'Confirm Pickup Location' : 'Confirm Delivery Location'}
+          {rider ? online ? 'Use this pin' : 'Use pin & go online' : pickup ? 'Confirm Pickup Location' : 'Confirm Delivery Location'}
         </button>
       </div>
     </dialog>, document.body);

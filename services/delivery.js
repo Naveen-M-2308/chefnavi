@@ -1,6 +1,7 @@
 const crypto = require('crypto');
 const Order = require('../models/Order');
-const { point, latLng, destinationPoint } = require('../models/GeoPoint');
+const { point, latLng, destinationPoint, distance } = require('../models/GeoPoint');
+const { pickupFor, pickupPoint } = require('./restaurantPickup');
 const { JWT_SECRET } = require('../middleware/auth');
 
 const active = { $in: ['Placed', 'Preparing', 'Out for Delivery'] };
@@ -15,7 +16,8 @@ function check(ok, message, status = 400) {
 function handler(fn) {
   return (req, res, next) => Promise.resolve(fn(req, res, next)).catch(err => {
     if (err.code === 11000) return res.status(409).json({ message: 'This record has already been claimed.' });
-    if (err.status) return res.status(err.status).json({ message: err.message });
+    if (err.status) return res.status(err.status).json({ message: err.message,
+      code: err.code === 'PICKUP_UNAVAILABLE' ? err.code : undefined });
     if (['ValidationError', 'CastError'].includes(err.name)) return res.status(400).json({ message: 'Invalid request fields.' });
     next(err);
   });
@@ -32,7 +34,10 @@ function codeFor(order) {
 function safeOrder(order, customer = false) {
   const result = order.toObject();
   for (const field of ['deliveryOtp', 'otpNonce', 'pickupOtp', 'guestHash', 'paymentId', 'checkoutKey', 'checkoutDigest', 'gatewayOrder', 'refundId', 'pickupAttempts', 'otpAttempts', 'activeRider']) delete result[field];
-  const saved = latLng(destinationPoint(order));
+  const destination = destinationPoint(order);
+  const saved = latLng(destination);
+  const pickup = pickupPoint(order.pickupLocation);
+  if (pickup && destination) result.deliveryMeters = Math.round(distance(pickup, destination));
   if (!saved) delete result.deliveryLocation;
   result.customerLocation = saved;
   result.needsConfirmation = !saved;
@@ -112,11 +117,11 @@ async function changeKitchen(orderId, status, restaurant) {
   const entries = status === 'Preparing' ? [stamp('RESTAURANT_ACCEPTED'), stamp('PREPARING')] :
     [stamp(status === 'Cancelled' ? 'CANCELLED' : 'READY_FOR_PICKUP')];
   const filter = { _id: orderId, status: previous, ...(restaurant && { restaurant }) };
-  const existing = await Order.findOne(filter).populate('restaurant', 'pickupLocation geo');
+  const existing = await Order.findOne(filter).populate('restaurant', 'pickupLocation geo address city');
   check(existing, 'The order has changed or is unavailable.', 409);
   const patch = { status };
   if (status === 'Out for Delivery') {
-    const pickup = point(existing.restaurant?.geo) || point(existing.restaurant?.pickupLocation);
+    const pickup = pickupFor(existing.restaurant);
     check(pickup, 'Set the restaurant pickup entrance in Restaurant Profile first.', 409);
     patch.pickupLocation = pickup;
     patch.pickupOtp = String(crypto.randomInt(1000, 10000));

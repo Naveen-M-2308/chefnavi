@@ -132,6 +132,8 @@
 .cn-status, .cn-error { padding: 9px 12px; background: #f0f5f6; margin-bottom: 8px; border-radius: 12px; font-size: 14px; }
 .cn-error { color: #8d2121; background: #ffedeb; }
 .cn-status button { margin-left: 10px; font-weight: 600; color: var(--teal); }
+.cn-pin-origin { display:flex; align-items:center; flex-wrap:wrap; gap:8px 14px; }
+.cn-pin-origin button { min-height:32px; margin-left:0; }
 .cn-handoff { border-radius: 20px; padding: 14px; background: #edf3f4; margin-top: 14px; font-size: 14px; }
 .cn-handoff p { margin-bottom: 6px; }
 .cn-handoff > .cn-action, .cn-handoff form { margin-top: 12px; }

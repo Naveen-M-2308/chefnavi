@@ -113,7 +113,7 @@ export default function OrderNavigation(props) {
   const title = contact?.name || label;
   const geo = drop ? order.deliveryLocation : order.pickupLocation || contact?.geo;
   const instructions = [...new Set([geo?.deliveryInstructions, contact?.notes].filter(Boolean))].join(' · ');
-  const address = (drop && geo?.formattedAddress) || [contact?.address, contact?.city].filter(Boolean).join(', ');
+  const address = geo?.formattedAddress || [contact?.address, contact?.city].filter(Boolean).join(', ');
   const saved = geo?.coordinates ? { lng: geo.coordinates[0], lat: geo.coordinates[1] } :
     drop ? order.customerLocation : contact?.pickupLocation;
   const target = drop && order.needsConfirmation ? null :
@@ -130,7 +130,14 @@ export default function OrderNavigation(props) {
     'Pin requested. Ask the customer to open Track Order and confirm the exact entrance. An admin can also confirm it.' :
     'This address has no entrance pin. Tap Start to request it from the customer. Guidance will begin here once confirmed.' :
     'The restaurant must save its pickup entrance in Restaurant Profile. Contact the restaurant or report an issue.';
-  const { point, gpsError, syncError } = location;
+  const { gpsError, syncError, manual } = location;
+  // An old manual origin belongs to the pickup leg. Once the kitchen OTP
+  // verifies handoff, preview the next leg from the kitchen until re-pinned.
+  const pickedUp = order.timeline?.find(entry => entry.stage === 'PICKED_UP');
+  const fromKitchen = manual && drop && order.pickupLocation?.coordinates &&
+    Date.parse(pickedUp?.at) >= location.point.timestamp;
+  const point = fromKitchen ? { lng: order.pickupLocation.coordinates[0], lat: order.pickupLocation.coordinates[1],
+    source: 'manual' } : location.point;
   const navigating = view === 'navigate';
   const directions = useDirections(point, target, { mode, stop, live: navigating, enabled: !!target });
   const { route, routes, progress, loading, chosen, setChosen } = directions;
@@ -175,6 +182,7 @@ export default function OrderNavigation(props) {
     if (!canStart) {
       setPendingStart(true);
       if (missingDrop && !await props.onRequestPin()) setPendingStart(false);
+      else if (gpsError && location.pin) location.pin();
       else if (gpsError) location.retry();
       else if (directions.error && target) directions.retry();
       return;
@@ -234,7 +242,7 @@ export default function OrderNavigation(props) {
         )}
         {view === 'preview' && (
           <div className="cn-endpoints">
-            <div><i />Your location<button onClick={back} aria-label="Back to order"><MdArrowBack /></button></div>
+            <div><i />{fromKitchen ? 'Restaurant pickup' : manual ? 'Your manual pin' : 'Your location'}<button onClick={back} aria-label="Back to order"><MdArrowBack /></button></div>
             {stop && <div><MdLocationOn /><span>{openMaps ? 'Additional stop' : stop}</span>
               <button aria-label="Remove stop" onClick={() => setStop('')}><MdClose /></button></div>}
             <div><MdLocationOn /><span>{address || title}</span></div>
@@ -270,6 +278,14 @@ export default function OrderNavigation(props) {
             {pendingStart && missingDrop && requested && <strong> Auto-start is on.</strong>}
             {issue && (target || gpsError) && <button onClick={gpsError ? location.retry : directions.error ? directions.retry : location.retry}>Retry</button>}
           </div>}
+          {location.pin && !completed && (manual || !point || gpsError) &&
+            <div className="cn-status cn-pin-origin">
+              {manual && <span>{fromKitchen ? 'Starting at the kitchen.' : 'Manual pin.'} Live GPS is off.</span>}
+              <button type="button" disabled={busy} onClick={() => location.pin(point)}>
+                {manual ? 'Update my pin' : 'Pin my location manually'}
+              </button>
+              {manual && <button type="button" onClick={location.retry}>Use GPS</button>}
+            </div>}
           {openMaps && panel === 'stop' && <p className="cn-status">
             Tap the map to add your stop.
           </p>}
@@ -310,7 +326,7 @@ export default function OrderNavigation(props) {
                 {startButton}
                 {!props.practice && contact?.phone && !completed && <a className="cn-pill" href={'tel:' + contact.phone}><MdCall /> {drop ? 'Call customer' : 'Call'}</a>}
               </div>
-              {openMaps && <small>Directions use Valhalla with GPS and destination coordinates.</small>}
+              {openMaps && <small>Road directions use your selected starting point and the confirmed entrance.</small>}
               <section className="cn-handoff">
                 <strong>{available ? 'Earn ₹' + order.payout : '₹' + order.total} · {order.paymentMethod} · {available ? 'Available' : completed ? 'Delivered' : order.deliveryStatus}</strong>
                 <p>{order.items?.map(i => i.quantity + '× ' + i.name).join(', ')}</p>
@@ -319,7 +335,7 @@ export default function OrderNavigation(props) {
                 {available ? <p>Delivery area · {order.customerInfo.city}</p> :
                   !props.practice && !drop && order.customerInfo?.phone && !completed && <a className="cn-pill" href={'tel:' + order.customerInfo.phone}>Call customer</a>}
                 {missingDrop ? <button className="cn-reject" onClick={props.onReport}>Report issue</button> :
-                  <Handoff {...props} start={start} canStart={canStart} />}
+                  <Handoff {...props} start={start} canStart={canStart || Boolean(!busy && target && gpsError && location.pin)} />}
               </section>
               <RouteWarnings route={route} mode={mode} />
             </>
@@ -376,7 +392,7 @@ export default function OrderNavigation(props) {
                 </button>}
                 <button className="cn-pill" onClick={() => changeView('place')}>{available ? 'View order' : label}</button>
               </div>
-              {order.deliveryStatus === 'Order Picked Up' && <small>Start shares your live location with the customer.</small>}
+              {order.deliveryStatus === 'Order Picked Up' && !manual && <small>Start shares your live location with the customer.</small>}
               {!missingDrop && (!canStart || order.deliveryStatus === 'Going to Restaurant' || order.deliveryStatus === 'On the Way') &&
                 <Handoff {...props} start={start} canStart={canStart} />}
               <RouteWarnings route={route} mode={mode} />
