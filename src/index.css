@@ -1125,6 +1125,38 @@ img {
   }
 }
 
+.dish-card {
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease;
+}
+.dish-card:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--shadow-md);
+}
+.dish-img-wrap img {
+  transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.dish-card:hover .dish-img-wrap img {
+  transform: scale(1.06);
+}
+.btn:active,
+.pill:active,
+.toggle-chip:active {
+  transform: scale(0.96);
+}
+.pill,
+.toggle-chip {
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dish-card:hover,
+  .dish-card:hover .dish-img-wrap img,
+  .btn:active,
+  .pill:active,
+  .toggle-chip:active {
+    transform: none;
+  }
+}
+
 @media (max-width: 600px) {
   .footer-grid {
     grid-template-columns: 1fr;
@@ -1319,6 +1351,38 @@ img {
 
 .mobile-bottom-nav {
   display: none;
+}
+
+.dish-card {
+  transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.25s ease;
+}
+.dish-card:hover {
+  transform: translateY(-4px);
+  box-shadow: var(--shadow-md);
+}
+.dish-img-wrap img {
+  transition: transform 0.4s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.dish-card:hover .dish-img-wrap img {
+  transform: scale(1.06);
+}
+.btn:active,
+.pill:active,
+.toggle-chip:active {
+  transform: scale(0.96);
+}
+.pill,
+.toggle-chip {
+  transition: background-color 0.2s ease, color 0.2s ease, border-color 0.2s ease, transform 0.15s ease;
+}
+@media (prefers-reduced-motion: reduce) {
+  .dish-card:hover,
+  .dish-card:hover .dish-img-wrap img,
+  .btn:active,
+  .pill:active,
+  .toggle-chip:active {
+    transform: none;
+  }
 }
 
 @media (max-width: 600px) {

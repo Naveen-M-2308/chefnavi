@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
+import { useScrollReveal } from './hooks/useScrollReveal';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from './api';
 import Navbar from './components/Navbar';
@@ -68,6 +69,8 @@ export default function App() {
   const [sessionChecked, setSessionChecked] = useState(false);
   const location = useLocation();
   const navigate = useNavigate();
+  const storefrontRef = useRef(null);
+  useScrollReveal(storefrontRef, dishes.length);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
@@ -396,7 +399,7 @@ export default function App() {
   }
 
   return (
-    <>
+    <div ref={storefrontRef}>
       <Navbar
         search={search}
         onSearchChange={setSearch}
@@ -644,6 +647,7 @@ export default function App() {
 
       <section className="container" style={{ marginTop: 32, marginBottom: 40 }}>
         <div
+          id="how-it-works-section"
           style={{
             background: 'var(--surface)',
             border: '1px solid var(--border)',
@@ -686,6 +690,7 @@ export default function App() {
         </div>
 
         <div
+          id="coverage-section"
           style={{
             background: 'var(--surface)',
             border: '1px solid var(--border)',
@@ -695,7 +700,7 @@ export default function App() {
           }}
         >
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 24, alignItems: 'start' }}>
-            <div>
+            <div className="coverage-left">
               <span className="status-pill">Tamil Nadu Coverage & Support</span>
               <h2 style={{ fontFamily: 'Playfair Display, serif', fontSize: 'clamp(22px, 2.8vw, 30px)', margin: '12px 0 10px' }}>
                 Built for Speed, Safety & Local Kitchens
@@ -721,7 +726,7 @@ export default function App() {
               </div>
             </div>
 
-            <div style={{ display: 'grid', gap: 12 }}>
+            <div className="coverage-faq" style={{ display: 'grid', gap: 12 }}>
               <div style={{ padding: '14px 16px', borderRadius: 14, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
                 <strong style={{ display: 'block', fontSize: 14, marginBottom: 4 }}>What payment methods are supported?</strong>
                 <span style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
@@ -891,6 +896,6 @@ export default function App() {
       </a>
 
       <Footer onNavAction={handleNavAction} />
-    </>
+    </div>
   );
 }

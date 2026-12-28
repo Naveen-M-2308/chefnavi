@@ -12,7 +12,7 @@ export default function PopularGallery({ dishes, onSelectDish }) {
   const track = [...topDishes, ...topDishes];
 
   return (
-    <section className="container" style={{ paddingTop: 12, paddingBottom: 40, overflow: 'hidden' }}>
+    <section id="popular-section" className="container" style={{ paddingTop: 12, paddingBottom: 40, overflow: 'hidden' }}>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-end', marginBottom: 18, flexWrap: 'wrap', gap: 10 }}>
         <div>
           <span className="status-pill">🔥 Most Ordered</span>
