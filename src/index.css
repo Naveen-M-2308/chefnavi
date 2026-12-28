@@ -914,17 +914,20 @@ img {
 
 .mobile-nav-links {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 8px;
+  width: 100%;
 }
 
 .mobile-nav-link {
-  padding: 7px 12px;
-  border-radius: 999px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 14px;
+  border-radius: 10px;
   border: 1px solid var(--border);
   background: var(--surface-alt);
   color: var(--ink);
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -1319,6 +1322,9 @@ img {
 }
 
 @media (max-width: 600px) {
+  body {
+    padding-bottom: 84px;
+  }
   .nav-inner {
     padding: 10px 12px;
     gap: 6px;
@@ -1332,7 +1338,7 @@ img {
     display: none;
   }
   .whatsapp-fab {
-    bottom: 14px;
+    bottom: 82px;
     right: 14px;
     padding: 10px 14px;
     font-size: 12.5px;

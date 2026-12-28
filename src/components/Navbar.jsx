@@ -225,7 +225,7 @@ export default function Navbar({
           )}
 
           {(!user || user.role === 'customer') && (
-            <button className="btn btn-primary" onClick={onOpenCart} aria-label="Cart" title="Cart">
+            <button className="btn btn-primary desktop-only-action" onClick={onOpenCart} aria-label="Cart" title="Cart">
               <FaShoppingCart size={16} aria-hidden="true" />
               <span className="cart-badge" aria-hidden="true">{cartCount}</span>
             </button>
@@ -263,11 +263,10 @@ export default function Navbar({
                 </button>
               </div>
             ))}
-            <div style={{ display: 'flex', gap: 8, paddingTop: 6, borderTop: '1px solid var(--border)' }}>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
               <button
                 type="button"
                 className="mobile-nav-link"
-                style={{ flex: 1, textAlign: 'center' }}
                 onClick={() => {
                   onToggleTheme();
                   setMobileOpen(false);
@@ -279,7 +278,6 @@ export default function Navbar({
                 <button
                   type="button"
                   className="mobile-nav-link"
-                  style={{ flex: 1, textAlign: 'center' }}
                   onClick={() => {
                     onOpenRoleDashboard();
                     setMobileOpen(false);
@@ -291,7 +289,6 @@ export default function Navbar({
                 <button
                   type="button"
                   className="mobile-nav-link"
-                  style={{ flex: 1, textAlign: 'center' }}
                   onClick={() => {
                     onOpenPartner();
                     setMobileOpen(false);
@@ -305,14 +302,12 @@ export default function Navbar({
         </div>
       )}
     </header>
-    {mobileOpen && (
     <nav className="mobile-bottom-nav" aria-label="Mobile Quick Navigation">
       <button
         type="button"
         className="mobile-bottom-btn"
         onClick={() => {
           onNavAction('home');
-          setMobileOpen(false);
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
       >
@@ -322,11 +317,7 @@ export default function Navbar({
       <button
         type="button"
         className="mobile-bottom-btn"
-        onClick={() => {
-          setMobileOpen(false);
-          if (user) onOpenProfile();
-          else onOpenAuth();
-        }}
+        onClick={() => (user ? onOpenProfile() : onOpenAuth())}
       >
         <MdPerson size={20} aria-hidden="true" />
         <span>{user ? 'Profile' : 'Sign In'}</span>
@@ -335,11 +326,8 @@ export default function Navbar({
         <button
           type="button"
           className="mobile-bottom-btn mobile-bottom-cart"
-          onClick={() => {
-            setMobileOpen(false);
-            onOpenCart();
-          }}
-          aria-label="Open Cart"
+          onClick={onOpenCart}
+          aria-label="Cart"
         >
           <FaShoppingCart size={18} aria-hidden="true" />
           <span>Cart</span>
@@ -347,7 +335,6 @@ export default function Navbar({
         </button>
       )}
     </nav>
-    )}
     </>
   );
 }
