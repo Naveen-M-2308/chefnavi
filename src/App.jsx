@@ -21,6 +21,8 @@ const PopularGallery = lazy(() => import('./components/PopularGallery'));
 const AdminPanel = lazy(() => import('./components/AdminPanel'));
 const AdminLogin = lazy(() => import('./components/AdminLogin'));
 const RestaurantDashboard = lazy(() => import('./components/RestaurantDashboard'));
+const PrivacyPolicyPage = lazy(() => import('./components/PrivacyPolicyPage'));
+const TermsOfServicePage = lazy(() => import('./components/TermsOfServicePage'));
 const DeliveryDashboard = lazy(() => import('./components/DeliveryDashboard'));
 const PartnerPortalModal = lazy(() => import('./components/PartnerPortalModal'));
 
@@ -219,6 +221,26 @@ export default function App() {
   }
 
   const routeFallback = <div style={{ minHeight: '60vh', display: 'grid', placeItems: 'center' }}><p>Loading…</p></div>;
+
+  if (location.pathname === '/privacy-policy') {
+    return (
+      <ErrorBoundary>
+        <Suspense fallback={routeFallback}>
+          <PrivacyPolicyPage />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
+
+  if (location.pathname === '/terms-of-service') {
+    return (
+      <ErrorBoundary>
+        <Suspense fallback={routeFallback}>
+          <TermsOfServicePage />
+        </Suspense>
+      </ErrorBoundary>
+    );
+  }
 
   if (location.pathname === '/admin') {
     if (!sessionChecked) return routeFallback;

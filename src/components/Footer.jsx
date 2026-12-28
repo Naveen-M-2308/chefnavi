@@ -1,3 +1,4 @@
+import { Link } from 'react-router-dom';
 import { NAV_ITEMS } from './Navbar';
 
 export default function Footer({ onNavAction }) {
@@ -151,14 +152,10 @@ export default function Footer({ onNavAction }) {
                 </a>
               </li>
               <li>
-                <a href="https://example.com/terms" target="_blank" rel="noopener noreferrer">
-                  Terms & Conditions ↗
-                </a>
+                <Link to="/terms-of-service">Terms of Service</Link>
               </li>
               <li>
-                <a href="https://example.com/privacy" target="_blank" rel="noopener noreferrer">
-                  Privacy Policy ↗
-                </a>
+                <Link to="/privacy-policy">Privacy Policy</Link>
               </li>
             </ul>
           </div>

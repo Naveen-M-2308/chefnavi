@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { api } from '../api';
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
@@ -276,6 +277,18 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
           >
             {loading ? 'Please wait...' : mode === 'login' ? 'Sign In' : 'Create Account'}
           </button>
+
+          <p style={{ margin: '10px 0 0', fontSize: 12, color: 'var(--ink-muted)', textAlign: 'center', lineHeight: 1.5 }}>
+            By continuing, you agree to our{' '}
+            <Link to="/terms-of-service" onClick={onClose} style={{ color: 'var(--accent)', fontWeight: 600 }}>
+              Terms of Service
+            </Link>{' '}
+            and{' '}
+            <Link to="/privacy-policy" onClick={onClose} style={{ color: 'var(--accent)', fontWeight: 600 }}>
+              Privacy Policy
+            </Link>
+            .
+          </p>
         </form>
         )}
 
