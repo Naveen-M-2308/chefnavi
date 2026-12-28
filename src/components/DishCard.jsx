@@ -24,6 +24,11 @@ export default function DishCard({ dish, quantity, onAdd, onIncrement, onDecreme
           </span>
         </div>
 
+        {dish.restaurant?.name && (
+          <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--accent)', marginBottom: 4 }}>
+            {dish.restaurant.name}
+          </div>
+        )}
         <h3 className="dish-title" onClick={() => onSelect(dish)}>
           {dish.name}
         </h3>
