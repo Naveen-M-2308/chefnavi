@@ -20,7 +20,7 @@ export default function PopularGallery({ dishes, onSelectDish }) {
             Customer Favorites Gallery
           </h2>
         </div>
-        <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}>Hover to pause · Click any dish to order</span>
+        <span style={{ fontSize: 13, color: 'var(--ink-muted)' }}></span>
       </div>
 
       <div className="gallery-viewport">
