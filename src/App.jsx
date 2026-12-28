@@ -5,6 +5,8 @@ import { api } from './api';
 import Navbar from './components/Navbar';
 import DishCard from './components/DishCard';
 import Footer from './components/Footer';
+import ContactSection from './components/ContactSection';
+import HowItWorksSection from './components/HowItWorksSection';
 import ErrorBoundary from './components/ErrorBoundary';
 
 const CartDrawer = lazy(() => import('./components/CartDrawer'));
@@ -399,7 +401,7 @@ export default function App() {
   }
 
   return (
-    <div ref={storefrontRef}>
+    <div ref={storefrontRef} className="storefront-shell">
       <Navbar
         search={search}
         onSearchChange={setSearch}
@@ -571,53 +573,13 @@ export default function App() {
         )}
       </main>
 
-      <section className="container" style={{ marginTop: 32, marginBottom: 40 }}>
-        <div
-          id="how-it-works-section"
-          style={{
-            background: 'var(--surface)',
-            border: '1px solid var(--border)',
-            borderRadius: 24,
-            padding: '36px 28px',
-            boxShadow: 'var(--shadow-sm)',
-            marginBottom: 24,
-          }}
-        >
-          <span className="status-pill">Simple 3-Step Experience</span>
-          <h2 style={{ fontFamily: 'Playfair Display, serif', fontSize: 'clamp(24px, 3vw, 34px)', margin: '12px 0 8px' }}>
-            From Kitchen Flame to Your Doorstep
-          </h2>
-          <p style={{ color: 'var(--ink-muted)', margin: '0 0 24px', maxWidth: 680 }}>
-            Every order on CHEFNAVI is cooked fresh, packed with care, and guided turn-by-turn to your exact map pin.
-          </p>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: 16 }}>
-            <div className="kpi-card" style={{ alignItems: 'flex-start', textAlign: 'left' }}>
-              <span style={{ fontSize: 22 }}>📍</span>
-              <strong style={{ fontSize: 16, marginTop: 6 }}>1. Pin Exact Location</strong>
-              <p style={{ margin: '6px 0 0', fontSize: 13.5, color: 'var(--ink-muted)', lineHeight: 1.6 }}>
-                Search by street, landmark, or Tamil Nadu PIN code and fine-tune your delivery pin on the interactive map.
-              </p>
-            </div>
-            <div className="kpi-card" style={{ alignItems: 'flex-start', textAlign: 'left' }}>
-              <span style={{ fontSize: 22 }}>🍳</span>
-              <strong style={{ fontSize: 16, marginTop: 6 }}>2. Cooked Fresh to Order</strong>
-              <p style={{ margin: '6px 0 0', fontSize: 13.5, color: 'var(--ink-muted)', lineHeight: 1.6 }}>
-                Partner kitchens accept your order live, prepare dishes fresh, and verify rider pickup with a secure pickup code.
-              </p>
-            </div>
-            <div className="kpi-card" style={{ alignItems: 'flex-start', textAlign: 'left' }}>
-              <span style={{ fontSize: 22 }}>🛵</span>
-              <strong style={{ fontSize: 16, marginTop: 6 }}>3. Live Track & OTP Handoff</strong>
-              <p style={{ margin: '6px 0 0', fontSize: 13.5, color: 'var(--ink-muted)', lineHeight: 1.6 }}>
-                Watch your rider approach in real time and confirm delivery safely using your 4-digit Delivery OTP.
-              </p>
-            </div>
-          </div>
-        </div>
+      <HowItWorksSection />
 
+      <section className="container" style={{ marginBottom: 40 }}>
         <div
           id="coverage-section"
           style={{
+            position: 'relative',
             background: 'var(--surface)',
             border: '1px solid var(--border)',
             borderRadius: 24,
@@ -625,26 +587,39 @@ export default function App() {
             boxShadow: 'var(--shadow-sm)',
           }}
         >
+          <svg className="coverage-border-svg" aria-hidden="true">
+            <rect
+              className="coverage-border-rect"
+              x="1"
+              y="1"
+              width="calc(100% - 2px)"
+              height="calc(100% - 2px)"
+              rx="23"
+              ry="23"
+              pathLength="100"
+            />
+          </svg>
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 24, alignItems: 'start' }}>
             <div className="coverage-left">
-              <span className="status-pill">Tamil Nadu Coverage & Support</span>
-              <h2 style={{ fontFamily: 'Playfair Display, serif', fontSize: 'clamp(22px, 2.8vw, 30px)', margin: '12px 0 10px' }}>
-                Built for Speed, Safety & Local Kitchens
+              <span className="status-pill coverage-badge">Tamil Nadu Coverage &amp; Support</span>
+              <h2 className="coverage-heading" style={{ fontFamily: 'Playfair Display, serif', fontSize: 'clamp(22px, 2.8vw, 30px)', margin: '12px 0 10px' }}>
+                <span className="coverage-line-mask"><span className="coverage-line-inner">Built for Speed, Safety</span></span>
+                <span className="coverage-line-mask"><span className="coverage-line-inner">&amp; Local Kitchens</span></span>
               </h2>
-              <p style={{ color: 'var(--ink-muted)', lineHeight: 1.7, margin: '0 0 16px', fontSize: 14.5 }}>
+              <p className="coverage-desc" style={{ color: 'var(--ink-muted)', lineHeight: 1.7, margin: '0 0 16px', fontSize: 14.5 }}>
                 Serving Coimbatore, Tiruppur, Palladam, and surrounding Tamil Nadu neighborhoods with flexible Cash on Delivery and secure online checkout.
               </p>
-              <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
+              <div className="coverage-cta-wrap" style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                 <button
                   type="button"
-                  className="btn btn-primary"
+                  className="btn btn-primary coverage-cta-btn"
                   onClick={() => document.getElementById('menu-section')?.scrollIntoView({ behavior: 'smooth' })}
                 >
                   Browse Full Menu
                 </button>
                 <button
                   type="button"
-                  className="btn btn-ghost"
+                  className="btn btn-ghost coverage-cta-btn"
                   onClick={() => setPartnerOpen(true)}
                 >
                   Become a Partner
@@ -653,19 +628,19 @@ export default function App() {
             </div>
 
             <div className="coverage-faq" style={{ display: 'grid', gap: 12 }}>
-              <div style={{ padding: '14px 16px', borderRadius: 14, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
+              <div className="coverage-faq-card" style={{ padding: '14px 16px', borderRadius: 14, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
                 <strong style={{ display: 'block', fontSize: 14, marginBottom: 4 }}>What payment methods are supported?</strong>
                 <span style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
                   You can pay via Cash on Delivery (COD) or online checkout, and use promo codes like <strong>CHEF10</strong> or <strong>CHEF20</strong>.
                 </span>
               </div>
-              <div style={{ padding: '14px 16px', borderRadius: 14, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
+              <div className="coverage-faq-card" style={{ padding: '14px 16px', borderRadius: 14, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
                 <strong style={{ display: 'block', fontSize: 14, marginBottom: 4 }}>How does OTP delivery verification work?</strong>
                 <span style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
                   When your rider arrives, share the 4-digit OTP shown on your Track Order screen to complete the handoff securely.
                 </span>
               </div>
-              <div style={{ padding: '14px 16px', borderRadius: 14, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
+              <div className="coverage-faq-card" style={{ padding: '14px 16px', borderRadius: 14, background: 'var(--surface-alt)', border: '1px solid var(--border)' }}>
                 <strong style={{ display: 'block', fontSize: 14, marginBottom: 4 }}>Can kitchens and riders join CHEFNAVI?</strong>
                 <span style={{ fontSize: 13.5, color: 'var(--ink-muted)' }}>
                   Yes! Register through the Partner Portal using email OTP verification and pin your location directly on the map.
@@ -895,6 +870,8 @@ export default function App() {
           </div>
         </div>
       </section>
+
+      <ContactSection />
 
       <Footer onNavAction={handleNavAction} />
     </div>

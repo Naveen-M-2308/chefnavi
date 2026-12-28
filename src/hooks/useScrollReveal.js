@@ -111,15 +111,21 @@ export function useScrollReveal(scopeRef, dependencyKey = 0) {
               scrollTrigger: { trigger: popular, start: 'top 85%', toggleActions: 'play none none none' },
             });
           }
+          const scatterX = [-38, 34, -26, 42, -30, 28];
+          const scatterY = [28, -22, 36, -18, 24, -28];
+          const scatterRot = [-7, 6, -5, 8, -4, 5];
+
           const galleryCards = popular.querySelectorAll('.gallery-card');
           if (galleryCards.length) {
             gsap.from(galleryCards, {
-              rotationY: isDesktop ? 14 : 6,
-              y: yDist * 0.5,
+              x: (i) => scatterX[i % scatterX.length] * (isDesktop ? 1 : 0.45),
+              y: (i) => scatterY[i % scatterY.length] * (isDesktop ? 1 : 0.45),
+              rotation: (i) => scatterRot[i % scatterRot.length] * (isDesktop ? 1 : 0.45),
+              scale: 0.88,
               opacity: 0,
-              duration: 0.6,
-              stagger: 0.06,
-              ease: 'power3.out',
+              duration: 0.65,
+              stagger: 0.055,
+              ease: 'back.out(1.25)',
               clearProps: 'transform,opacity',
               scrollTrigger: { trigger: popular, start: 'top 85%', toggleActions: 'play none none none' },
             });
@@ -143,90 +149,233 @@ export function useScrollReveal(scopeRef, dependencyKey = 0) {
           }
         }
 
-        // 5. Food Menu Grid: Sequential grid reveal
+        // 5. Food Menu Grid: Scatter gallery reveal
         const dishGrid = root.querySelector('#menu-section .dish-grid');
         if (dishGrid) {
           const cards = dishGrid.querySelectorAll('.dish-card');
           if (cards.length) {
+            const menuScatterX = [-42, 36, -28, 40, -34, 30];
+            const menuScatterY = [32, -24, 38, -20, 26, -30];
+            const menuScatterRot = [-6, 5, -4, 7, -5, 4];
             gsap.from(cards, {
-              y: yDist * 0.7,
-              scale: 0.96,
+              x: (i) => menuScatterX[i % menuScatterX.length] * (isDesktop ? 1 : 0.4),
+              y: (i) => menuScatterY[i % menuScatterY.length] * (isDesktop ? 1 : 0.45),
+              rotation: (i) => menuScatterRot[i % menuScatterRot.length] * (isDesktop ? 1 : 0.4),
+              scale: 0.88,
               opacity: 0,
-              duration: 0.55,
-              stagger: 0.07,
-              ease: 'power3.out',
+              duration: 0.65,
+              stagger: 0.06,
+              ease: 'back.out(1.2)',
               clearProps: 'transform,opacity',
               scrollTrigger: { trigger: dishGrid, start: 'top 85%', toggleActions: 'play none none none' },
             });
           }
         }
 
-        // 6. How It Works: Scroll-driven 3-step timeline reveal
+        // 6. Simple 3-Step Experience: Individual zig-zag storytelling + SVG path draw
         const howItWorks = root.querySelector('#how-it-works-section');
         if (howItWorks) {
-          const head = howItWorks.querySelectorAll('.status-pill, h2, :scope > p');
+          const head = howItWorks.querySelectorAll('.journey-pill, .journey-title, .journey-subtitle');
           if (head.length) {
             gsap.from(head, {
-              y: yDist * 0.5,
+              y: yDist * 0.45,
               opacity: 0,
-              duration: 0.55,
-              stagger: 0.08,
+              duration: 0.8,
+              stagger: 0.15,
               ease: 'power3.out',
               clearProps: 'transform,opacity',
               scrollTrigger: { trigger: howItWorks, start: 'top 85%', toggleActions: 'play none none none' },
             });
           }
-          const steps = howItWorks.querySelectorAll('.kpi-card');
-          if (steps.length) {
-            gsap.from(steps, {
-              y: yDist * 0.8,
-              opacity: 0,
-              duration: 0.6,
-              stagger: 0.1,
-              ease: 'power3.out',
-              clearProps: 'transform,opacity',
-              scrollTrigger: { trigger: howItWorks, start: 'top 82%', toggleActions: 'play none none none' },
+
+          const drawPath = howItWorks.querySelector('.zigzag-draw-path');
+          if (drawPath && typeof drawPath.getTotalLength === 'function') {
+            const pathLen = drawPath.getTotalLength();
+            gsap.set(drawPath, { strokeDasharray: pathLen, strokeDashoffset: pathLen });
+            gsap.to(drawPath, {
+              strokeDashoffset: 0,
+              ease: 'none',
+              scrollTrigger: {
+                trigger: howItWorks.querySelector('.zigzag-timeline') || howItWorks,
+                start: 'top 72%',
+                end: 'bottom 68%',
+                scrub: 0.6,
+              },
             });
           }
+
+          const steps = howItWorks.querySelectorAll('.zigzag-step');
+          steps.forEach((stepEl, idx) => {
+            const fromLeft = idx % 2 === 0;
+            const slideX = (fromLeft ? -1 : 1) * (isDesktop ? 64 : 24);
+            const tl = gsap.timeline({
+              scrollTrigger: { trigger: stepEl, start: 'top 84%', toggleActions: 'play none none none' },
+            });
+
+            tl.from(stepEl, {
+              x: slideX,
+              y: 16,
+              scale: 0.96,
+              opacity: 0,
+              duration: 0.8,
+              ease: 'power3.out',
+              clearProps: 'transform,opacity',
+            });
+
+            const numBadge = stepEl.querySelector('.step-number-badge');
+            if (numBadge) {
+              tl.from(
+                numBadge,
+                { scale: 0.65, opacity: 0, duration: 0.6, ease: 'power3.out', clearProps: 'transform,opacity' },
+                0.15
+              );
+            }
+
+            const iconBadge = stepEl.querySelector('.step-icon-badge');
+            if (iconBadge) {
+              tl.from(
+                iconBadge,
+                { scale: 0.5, opacity: 0, duration: 0.7, ease: 'back.out(1.6)', clearProps: 'transform,opacity' },
+                0.22
+              );
+            }
+
+            const texts = stepEl.querySelectorAll('.step-content h3, .step-content p');
+            if (texts.length) {
+              tl.from(
+                texts,
+                { y: 18, opacity: 0, duration: 0.8, stagger: 0.15, ease: 'power3.out', clearProps: 'transform,opacity' },
+                0.18
+              );
+            }
+
+            const floatArt = stepEl.querySelector('.step-illustration-float');
+            if (floatArt) {
+              gsap.to(floatArt, {
+                y: isDesktop ? -8 : -5,
+                duration: 2.6,
+                delay: idx * 0.4,
+                repeat: -1,
+                yoyo: true,
+                ease: 'sine.inOut',
+              });
+            }
+          });
         }
 
-        // 7. Coverage & FAQ Section: Diagonal / Blur-to-Focus reveal
+        // 7. Coverage & FAQ Section: SVG Border Trace + Split Reveal + Text Mask + Spring CTA + Cascade FAQ
         const coverage = root.querySelector('#coverage-section');
         if (coverage) {
-          const blocks = coverage.querySelectorAll('.coverage-left, .coverage-faq > div');
-          if (blocks.length) {
-            gsap.from(blocks, {
-              y: yDist * 0.6,
+          const covTl = gsap.timeline({
+            scrollTrigger: { trigger: coverage, start: 'top 80%', toggleActions: 'play none none none' },
+          });
+
+          const borderRect = coverage.querySelector('.coverage-border-rect');
+          if (borderRect) {
+            gsap.set(borderRect, { strokeDasharray: 100, strokeDashoffset: 100 });
+            covTl.to(borderRect, {
+              strokeDashoffset: 0,
+              duration: 0.8,
+              ease: 'power3.out',
+            });
+          }
+
+          const badge = coverage.querySelector('.coverage-badge');
+          if (badge) {
+            covTl.from(
+              badge,
+              { scale: 0.8, opacity: 0, duration: 0.8, ease: 'power3.out', clearProps: 'transform,opacity' },
+              0.05
+            );
+          }
+
+          const lines = coverage.querySelectorAll('.coverage-line-inner');
+          if (lines.length) {
+            covTl.from(
+              lines,
+              { yPercent: 110, opacity: 0, duration: 0.8, stagger: 0.15, ease: 'power3.out', clearProps: 'transform,opacity' },
+              0.12
+            );
+          }
+
+          const desc = coverage.querySelector('.coverage-desc');
+          if (desc) {
+            covTl.from(
+              desc,
+              { y: 20, opacity: 0, duration: 0.8, ease: 'power3.out', clearProps: 'transform,opacity' },
+              0.24
+            );
+          }
+
+          const ctas = coverage.querySelectorAll('.coverage-cta-btn');
+          if (ctas.length) {
+            covTl.from(
+              ctas,
+              { scale: 0.86, y: 14, opacity: 0, duration: 0.8, stagger: 0.15, ease: 'back.out(1.6)', clearProps: 'transform,opacity' },
+              0.32
+            );
+          }
+
+          const faqCards = coverage.querySelectorAll('.coverage-faq-card');
+          if (faqCards.length) {
+            covTl.from(
+              faqCards,
+              { x: isDesktop ? 48 : 20, opacity: 0, duration: 0.8, stagger: 0.15, ease: 'power3.out', clearProps: 'transform,opacity' },
+              0.2
+            );
+          }
+        }
+
+        // 8. Contact Section: Blur-to-focus upward reveal
+        const contact = root.querySelector('#contact-section');
+        if (contact) {
+          const contactCols = contact.querySelectorAll('.contact-info-col, .contact-form-col');
+          if (contactCols.length) {
+            gsap.from(contactCols, {
+              y: yDist * 0.65,
               opacity: 0,
-              duration: 0.6,
-              stagger: 0.08,
+              duration: 0.65,
+              stagger: 0.12,
               ease: 'power3.out',
               clearProps: 'transform,opacity',
-              scrollTrigger: { trigger: coverage, start: 'top 85%', toggleActions: 'play none none none' },
+              scrollTrigger: { trigger: contact, start: 'top 85%', toggleActions: 'play none none none' },
             });
           }
         }
 
-        // 8. Footer: Smooth curtain reveal
+        // 9. Footer: Smooth curtain reveal
         const footer = root.querySelector('#site-footer');
         if (footer) {
-          const footerCols = footer.querySelectorAll('.footer-grid > div');
+          const footerTl = gsap.timeline({
+            scrollTrigger: { trigger: footer, start: 'top bottom', toggleActions: 'play none none none' },
+          });
+          footerTl.from(footer, {
+            opacity: 0,
+            duration: 0.55,
+            ease: 'power3.out',
+            clearProps: 'opacity',
+          });
+          const footerCols = footer.querySelectorAll('.footer-grid > div, .footer-bottom');
           if (footerCols.length) {
-            gsap.from(footerCols, {
-              y: yDist * 0.6,
-              opacity: 0,
-              duration: 0.6,
-              stagger: 0.08,
-              ease: 'power3.out',
-              clearProps: 'transform,opacity',
-              scrollTrigger: { trigger: footer, start: 'top 90%', toggleActions: 'play none none none' },
-            });
+            footerTl.from(
+              footerCols,
+              {
+                y: yDist * 0.45,
+                opacity: 0,
+                duration: 0.55,
+                stagger: 0.08,
+                ease: 'power3.out',
+                clearProps: 'transform,opacity',
+              },
+              0.08
+            );
           }
-          }
+        }
         },
         root
       );
 
+      ScrollTrigger.refresh();
       refreshTimer = setTimeout(() => ScrollTrigger.refresh(), 120);
     };
 
