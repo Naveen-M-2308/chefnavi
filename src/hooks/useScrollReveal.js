@@ -1,50 +1,62 @@
 import { useEffect } from 'react';
-import gsap from 'gsap';
-import { ScrollTrigger } from 'gsap/ScrollTrigger';
-
-gsap.registerPlugin(ScrollTrigger);
 
 /**
  * Applies independent GSAP + ScrollTrigger section-wise reveal animations
  * to the ChefNavi storefront, respecting prefers-reduced-motion and viewport size.
+ * GSAP is dynamically imported after first paint to keep initial TBT and bundle size minimal.
  */
 export function useScrollReveal(scopeRef, dependencyKey = 0) {
   useEffect(() => {
     const root = scopeRef?.current;
     if (!root) return undefined;
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return undefined;
+    }
 
-    const mm = gsap.matchMedia();
+    let cancelled = false;
+    let mm = null;
+    let refreshTimer = null;
 
-    mm.add(
-      {
-        isDesktop: '(min-width: 769px) and (prefers-reduced-motion: no-preference)',
-        isMobile: '(max-width: 768px) and (prefers-reduced-motion: no-preference)',
-        reduceMotion: '(prefers-reduced-motion: reduce)',
-      },
-      (context) => {
-        const { isDesktop, reduceMotion } = context.conditions;
-        if (reduceMotion) return;
+    const init = async () => {
+      const [{ default: gsap }, { ScrollTrigger }] = await Promise.all([
+        import('gsap'),
+        import('gsap/ScrollTrigger'),
+      ]);
+      if (cancelled) return;
 
-        const yDist = isDesktop ? 44 : 18;
-        const xDist = isDesktop ? 48 : 20;
+      gsap.registerPlugin(ScrollTrigger);
+      mm = gsap.matchMedia();
 
-        // 1. Hero Section: Cinematic zoom reveal + staggered text entrance
-        const hero = root.querySelector('.hero-card');
-        if (hero) {
-          const heroTl = gsap.timeline({ defaults: { ease: 'power3.out', duration: 0.65 } });
-          const heroText = hero.querySelectorAll('.hero-pill, h1, p, .btn, .hero-stat');
-          const heroImg = hero.querySelector('.hero-visual img');
-          const heroPromo = hero.querySelector('.hero-promo-tag');
-          if (heroText.length) {
-            heroTl.from(heroText, { autoAlpha: 0, y: yDist * 0.6, stagger: 0.06, clearProps: 'transform,opacity,visibility' });
+      mm.add(
+        {
+          isDesktop: '(min-width: 769px) and (prefers-reduced-motion: no-preference)',
+          isMobile: '(max-width: 768px) and (prefers-reduced-motion: no-preference)',
+          reduceMotion: '(prefers-reduced-motion: reduce)',
+        },
+        (context) => {
+          const { isDesktop, reduceMotion } = context.conditions;
+          if (reduceMotion) return;
+
+          const yDist = isDesktop ? 44 : 18;
+          const xDist = isDesktop ? 48 : 20;
+
+          // 1. Hero Section: Subtle entrance without hiding the LCP image
+          const hero = root.querySelector('.hero-card');
+          if (hero) {
+            const heroTl = gsap.timeline({ defaults: { ease: 'power3.out', duration: 0.55 } });
+            const heroText = hero.querySelectorAll('.hero-pill, .btn, .hero-stat');
+            const heroImg = hero.querySelector('.hero-visual img');
+            const heroPromo = hero.querySelector('.hero-promo-tag');
+            if (heroText.length) {
+              heroTl.from(heroText, { opacity: 0, y: yDist * 0.45, stagger: 0.05, clearProps: 'transform,opacity' });
+            }
+            if (heroImg) {
+              heroTl.from(heroImg, { scale: 1.04, duration: 0.7, clearProps: 'transform' }, 0);
+            }
+            if (heroPromo) {
+              heroTl.from(heroPromo, { scale: 0.92, opacity: 0, duration: 0.4, clearProps: 'transform,opacity' }, 0.2);
+            }
           }
-          if (heroImg) {
-            heroTl.from(heroImg, { scale: 1.08, autoAlpha: 0, duration: 0.8, clearProps: 'transform,opacity,visibility' }, 0.1);
-          }
-          if (heroPromo) {
-            heroTl.from(heroPromo, { scale: 0.9, autoAlpha: 0, duration: 0.45, clearProps: 'transform,opacity,visibility' }, 0.35);
-          }
-        }
 
         // 2. About Section: Split screen reveal + KPI stagger
         const about = root.querySelector('#about-section');
@@ -53,20 +65,20 @@ export function useScrollReveal(scopeRef, dependencyKey = 0) {
           if (cols[0]) {
             gsap.from(cols[0], {
               x: -xDist,
-              autoAlpha: 0,
+              opacity: 0,
               duration: 0.65,
               ease: 'power3.out',
-              clearProps: 'transform,opacity,visibility',
+              clearProps: 'transform,opacity',
               scrollTrigger: { trigger: about, start: 'top 85%', toggleActions: 'play none none none' },
             });
           }
           if (cols[1]) {
             gsap.from(cols[1], {
               x: xDist,
-              autoAlpha: 0,
+              opacity: 0,
               duration: 0.65,
               ease: 'power3.out',
-              clearProps: 'transform,opacity,visibility',
+              clearProps: 'transform,opacity',
               scrollTrigger: { trigger: about, start: 'top 85%', toggleActions: 'play none none none' },
             });
           }
@@ -74,11 +86,11 @@ export function useScrollReveal(scopeRef, dependencyKey = 0) {
           if (kpis.length) {
             gsap.from(kpis, {
               y: yDist * 0.6,
-              autoAlpha: 0,
+              opacity: 0,
               duration: 0.55,
               stagger: 0.08,
               ease: 'power3.out',
-              clearProps: 'transform,opacity,visibility',
+              clearProps: 'transform,opacity',
               scrollTrigger: { trigger: about.querySelector('.kpi-grid') || about, start: 'top 85%', toggleActions: 'play none none none' },
             });
           }
@@ -91,11 +103,11 @@ export function useScrollReveal(scopeRef, dependencyKey = 0) {
           if (popHead.length) {
             gsap.from(popHead, {
               y: yDist * 0.5,
-              autoAlpha: 0,
+              opacity: 0,
               duration: 0.55,
               stagger: 0.08,
               ease: 'power3.out',
-              clearProps: 'transform,opacity,visibility',
+              clearProps: 'transform,opacity',
               scrollTrigger: { trigger: popular, start: 'top 85%', toggleActions: 'play none none none' },
             });
           }
@@ -104,11 +116,11 @@ export function useScrollReveal(scopeRef, dependencyKey = 0) {
             gsap.from(galleryCards, {
               rotationY: isDesktop ? 14 : 6,
               y: yDist * 0.5,
-              autoAlpha: 0,
+              opacity: 0,
               duration: 0.6,
               stagger: 0.06,
               ease: 'power3.out',
-              clearProps: 'transform,opacity,visibility',
+              clearProps: 'transform,opacity',
               scrollTrigger: { trigger: popular, start: 'top 85%', toggleActions: 'play none none none' },
             });
           }
@@ -121,11 +133,11 @@ export function useScrollReveal(scopeRef, dependencyKey = 0) {
           if (pills.length) {
             gsap.from(pills, {
               x: isDesktop ? -24 : -12,
-              autoAlpha: 0,
+              opacity: 0,
               duration: 0.5,
               stagger: 0.05,
               ease: 'power3.out',
-              clearProps: 'transform,opacity,visibility',
+              clearProps: 'transform,opacity',
               scrollTrigger: { trigger: filterBar, start: 'top 85%', toggleActions: 'play none none none' },
             });
           }
@@ -139,11 +151,11 @@ export function useScrollReveal(scopeRef, dependencyKey = 0) {
             gsap.from(cards, {
               y: yDist * 0.7,
               scale: 0.96,
-              autoAlpha: 0,
+              opacity: 0,
               duration: 0.55,
               stagger: 0.07,
               ease: 'power3.out',
-              clearProps: 'transform,opacity,visibility',
+              clearProps: 'transform,opacity',
               scrollTrigger: { trigger: dishGrid, start: 'top 85%', toggleActions: 'play none none none' },
             });
           }
@@ -156,11 +168,11 @@ export function useScrollReveal(scopeRef, dependencyKey = 0) {
           if (head.length) {
             gsap.from(head, {
               y: yDist * 0.5,
-              autoAlpha: 0,
+              opacity: 0,
               duration: 0.55,
               stagger: 0.08,
               ease: 'power3.out',
-              clearProps: 'transform,opacity,visibility',
+              clearProps: 'transform,opacity',
               scrollTrigger: { trigger: howItWorks, start: 'top 85%', toggleActions: 'play none none none' },
             });
           }
@@ -168,11 +180,11 @@ export function useScrollReveal(scopeRef, dependencyKey = 0) {
           if (steps.length) {
             gsap.from(steps, {
               y: yDist * 0.8,
-              autoAlpha: 0,
+              opacity: 0,
               duration: 0.6,
               stagger: 0.1,
               ease: 'power3.out',
-              clearProps: 'transform,opacity,visibility',
+              clearProps: 'transform,opacity',
               scrollTrigger: { trigger: howItWorks, start: 'top 82%', toggleActions: 'play none none none' },
             });
           }
@@ -185,11 +197,11 @@ export function useScrollReveal(scopeRef, dependencyKey = 0) {
           if (blocks.length) {
             gsap.from(blocks, {
               y: yDist * 0.6,
-              autoAlpha: 0,
+              opacity: 0,
               duration: 0.6,
               stagger: 0.08,
               ease: 'power3.out',
-              clearProps: 'transform,opacity,visibility',
+              clearProps: 'transform,opacity',
               scrollTrigger: { trigger: coverage, start: 'top 85%', toggleActions: 'play none none none' },
             });
           }
@@ -202,23 +214,45 @@ export function useScrollReveal(scopeRef, dependencyKey = 0) {
           if (footerCols.length) {
             gsap.from(footerCols, {
               y: yDist * 0.6,
-              autoAlpha: 0,
+              opacity: 0,
               duration: 0.6,
               stagger: 0.08,
               ease: 'power3.out',
-              clearProps: 'transform,opacity,visibility',
+              clearProps: 'transform,opacity',
               scrollTrigger: { trigger: footer, start: 'top 90%', toggleActions: 'play none none none' },
             });
           }
-        }
-      },
-      root
-    );
+          }
+        },
+        root
+      );
 
-    const refreshTimer = setTimeout(() => ScrollTrigger.refresh(), 120);
+      refreshTimer = setTimeout(() => ScrollTrigger.refresh(), 120);
+    };
+
+    let started = false;
+    const startInit = () => {
+      if (started || cancelled) return;
+      started = true;
+      window.removeEventListener('scroll', startInit);
+      window.removeEventListener('pointerdown', startInit);
+      window.removeEventListener('keydown', startInit);
+      init();
+    };
+
+    window.addEventListener('scroll', startInit, { once: true, passive: true });
+    window.addEventListener('pointerdown', startInit, { once: true, passive: true });
+    window.addEventListener('keydown', startInit, { once: true, passive: true });
+    const idleId = setTimeout(startInit, 1800);
+
     return () => {
-      clearTimeout(refreshTimer);
-      mm.revert();
+      cancelled = true;
+      window.removeEventListener('scroll', startInit);
+      window.removeEventListener('pointerdown', startInit);
+      window.removeEventListener('keydown', startInit);
+      clearTimeout(idleId);
+      if (refreshTimer) clearTimeout(refreshTimer);
+      if (mm) mm.revert();
     };
   }, [scopeRef, dependencyKey]);
 }
