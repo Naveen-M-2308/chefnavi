@@ -761,6 +761,7 @@ export default function App() {
             onDecrement={decrementItem}
             onClearCart={() => setCart([])}
             user={user}
+            onOpenAuth={() => setAuthOpen(true)}
             onOrderSuccess={handleOrderSuccess}
           />
         </Suspense>

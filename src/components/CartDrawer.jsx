@@ -22,6 +22,7 @@ export default function CartDrawer({
   onDecrement,
   onClearCart,
   user,
+  onOpenAuth,
   onOrderSuccess,
 }) {
   const [promoInput, setPromoInput] = useState('');
@@ -129,6 +130,11 @@ export default function CartDrawer({
 
   async function handlePlaceOrder(e) {
     e.preventDefault();
+    if (!user) {
+      setError('Please sign in to place your order.');
+      onOpenAuth?.();
+      return;
+    }
     if (!hasEntrance(destination) || kitchenError || inFlight.current) return;
     inFlight.current = true;
     setError('');
@@ -342,7 +348,10 @@ export default function CartDrawer({
               <span>₹{total}</span>
             </div>
 
-            {checkoutMode && !hasEntrance(destination) &&
+            {checkoutMode && !user && (
+              <span className="pin-needed" role="status">Please sign in to place your order.</span>
+            )}
+            {checkoutMode && user && !hasEntrance(destination) &&
               <span className="pin-needed" role="status">Confirm your delivery entrance on the map to continue.</span>}
             {checkoutMode ? (
               <div style={{ display: 'flex', gap: 10, marginTop: 14 }}>
@@ -354,15 +363,26 @@ export default function CartDrawer({
                 >
                   Back
                 </button>
-                <button
-                  type="submit"
-                  form="checkout-form"
-                  className="btn btn-primary"
-                  style={{ flex: 2, justifyContent: 'center' }}
-                  disabled={submitting || !!kitchenError || !hasEntrance(destination)}
-                >
-                  {submitting ? 'Placing Order...' : `Place Order · ₹${total}`}
-                </button>
+                {user ? (
+                  <button
+                    type="submit"
+                    form="checkout-form"
+                    className="btn btn-primary"
+                    style={{ flex: 2, justifyContent: 'center' }}
+                    disabled={submitting || !!kitchenError || !hasEntrance(destination)}
+                  >
+                    {submitting ? 'Placing Order...' : `Place Order · ₹${total}`}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    style={{ flex: 2, justifyContent: 'center' }}
+                    onClick={() => onOpenAuth?.()}
+                  >
+                    Sign in to Place Order
+                  </button>
+                )}
               </div>
             ) : (
               <button
@@ -370,13 +390,18 @@ export default function CartDrawer({
                 disabled={!!kitchenError}
                 style={{ width: '100%', justifyContent: 'center', marginTop: 14 }}
                 onClick={() => {
+                  if (!user) {
+                    setError('Please sign in to place an order.');
+                    onOpenAuth?.();
+                    return;
+                  }
                   if (!name && user?.name) setName(user.name);
                   if (!phone && user?.phone) setPhone(user.phone);
                   if (user?.address && !destination.street && !destination.coordinates) setDestination({ street: user.address });
                   setCheckoutMode(true);
                 }}
               >
-                Proceed to Checkout →
+                {user ? 'Proceed to Checkout →' : 'Sign in & Proceed to Checkout →'}
               </button>
             )}
           </div>
