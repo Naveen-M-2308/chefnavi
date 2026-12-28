@@ -119,7 +119,7 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess, ini
       return;
     }
     if (role === 'restaurant' && !/^6\d{5}$/.test(pinCode.trim())) {
-      setError('Enter a valid 6-digit Tamil Nadu PIN code (starts with 6).');
+      setError('Pin your restaurant on the map and confirm a valid 6-digit Tamil Nadu PIN code (starts with 6).');
       return;
     }
     const pinLat = Number.isFinite(pinLocation?.lat) ? pinLocation.lat : pinLocation?.coordinates?.[1];
@@ -261,27 +261,19 @@ export default function PartnerPortalModal({ isOpen, onClose, onAuthSuccess, ini
               <>
                 <div className="form-group"><label>Owner Name</label><input required value={ownerName} onChange={(e) => setOwnerName(e.target.value)} /></div>
                 <div className="form-group"><label>Restaurant Name</label><input required value={restaurantName} onChange={(e) => setRestaurantName(e.target.value)} /></div>
-                <div className="form-group"><label>City (Tamil Nadu)</label><input required value={city} onChange={e => setCity(e.target.value)} /></div>
-                <div className="form-group"><label>PIN Code (6 digits)</label><input required maxLength={6} inputMode="numeric" pattern="6[0-9]{5}" placeholder="e.g. 641001" value={pinCode} onChange={(e) => setPinCode(e.target.value.replace(/\D/g, '').slice(0, 6))} /></div>
                 <div className="form-group"><label>FSSAI Certificate / License No.</label><input required placeholder="e.g. 11224334000918" value={fssaiNumber} onChange={(e) => setFssaiNumber(e.target.value)} /></div>
-                <div className="form-group"><label>Address</label><input required value={address} onChange={(e) => setAddress(e.target.value)} /></div>
                 <div className="form-group">
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowMapPin((v) => !v)}>
-                    📍 {showMapPin ? 'Hide Map Pin' : 'Pin Restaurant on Map'}
-                  </button>
-                  {showMapPin && (
-                    <div style={{ marginTop: 8 }}>
-                      <LocationPicker
-                        value={pinLocation}
-                        onChange={(loc) => {
-                          setPinLocation(loc);
-                          if (loc.city && !city) setCity(loc.city);
-                          if (loc.postalCode && /^6\d{5}$/.test(loc.postalCode)) setPinCode(loc.postalCode);
-                          if (loc.formattedAddress && !address) setAddress(loc.formattedAddress);
-                        }}
-                      />
-                    </div>
-                  )}
+                  <label>Restaurant Location (Pin on Map)</label>
+                  <LocationPicker
+                    value={pinLocation}
+                    onChange={(loc) => {
+                      setPinLocation(loc);
+                      if (loc.city || loc.district) setCity(loc.city || loc.district);
+                      if (loc.postalCode && /^6\d{5}$/.test(loc.postalCode)) setPinCode(loc.postalCode);
+                      const fullAddr = loc.formattedAddress || [loc.houseNumber, loc.street, loc.area || loc.village, loc.city, loc.postalCode].filter(Boolean).join(', ');
+                      if (fullAddr) setAddress(fullAddr);
+                    }}
+                  />
                 </div>
               </>
             ) : (
