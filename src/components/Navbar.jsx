@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { FaShoppingCart } from 'react-icons/fa';
+import { MdHome, MdPerson } from 'react-icons/md';
 
 export const NAV_ITEMS = [
   { id: 'home', label: 'Home' },
@@ -194,7 +195,7 @@ export default function Navbar({
             {mobileOpen ? '✕' : '☰'}
           </button>
           <button
-            className="btn btn-ghost"
+            className="btn btn-ghost desktop-only-action"
             onClick={onToggleTheme}
             title="Toggle Light / Dark Mode"
             style={{ padding: '8px 12px' }}
@@ -203,27 +204,27 @@ export default function Navbar({
           </button>
 
           {user && (user.role === 'restaurant' || user.role === 'delivery') ? (
-            <button className="btn btn-ghost" onClick={onOpenRoleDashboard}>
+            <button className="btn btn-ghost desktop-only-action" onClick={onOpenRoleDashboard}>
               {user.role === 'restaurant' ? '🏪 Kitchen' : '🛵 Rider'}
             </button>
           ) : (
-            <button className="btn btn-ghost" onClick={onOpenPartner}>
+            <button className="btn btn-ghost desktop-only-action" onClick={onOpenPartner}>
               Partners
             </button>
           )}
 
           {user ? (
-            <button className="btn btn-ghost" onClick={onOpenProfile} title="My Profile">
+            <button className="btn btn-ghost desktop-only-action" onClick={onOpenProfile} title="My Profile">
               👤 {user.name.split(' ')[0]}
             </button>
           ) : (
-            <button className="btn btn-ghost" onClick={onOpenAuth}>
+            <button className="btn btn-ghost desktop-only-action" onClick={onOpenAuth}>
               Sign In
             </button>
           )}
 
           {(!user || user.role === 'customer') && (
-            <button className="btn btn-primary" onClick={onOpenCart} aria-label="Cart" title="Cart">
+            <button className="btn btn-primary desktop-only-action" onClick={onOpenCart} aria-label="Cart" title="Cart">
               <FaShoppingCart size={16} aria-hidden="true" />
               <span className="cart-badge" aria-hidden="true">{cartCount}</span>
             </button>
@@ -261,10 +262,81 @@ export default function Navbar({
                 </button>
               </div>
             ))}
+            <div style={{ display: 'flex', gap: 8, paddingTop: 6, borderTop: '1px solid var(--border)' }}>
+              <button
+                type="button"
+                className="mobile-nav-link"
+                style={{ flex: 1, textAlign: 'center' }}
+                onClick={() => {
+                  onToggleTheme();
+                  setMobileOpen(false);
+                }}
+              >
+                {theme === 'dark' ? '☀️ Light Mode' : '🌙 Dark Mode'}
+              </button>
+              {user && (user.role === 'restaurant' || user.role === 'delivery') ? (
+                <button
+                  type="button"
+                  className="mobile-nav-link"
+                  style={{ flex: 1, textAlign: 'center' }}
+                  onClick={() => {
+                    onOpenRoleDashboard();
+                    setMobileOpen(false);
+                  }}
+                >
+                  {user.role === 'restaurant' ? '🏪 Kitchen' : '🛵 Rider'}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  className="mobile-nav-link"
+                  style={{ flex: 1, textAlign: 'center' }}
+                  onClick={() => {
+                    onOpenPartner();
+                    setMobileOpen(false);
+                  }}
+                >
+                  🏪 Partners
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
     </header>
+    <nav className="mobile-bottom-nav" aria-label="Mobile Quick Navigation">
+      <button
+        type="button"
+        className="mobile-bottom-btn"
+        onClick={() => {
+          onNavAction('home');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }}
+      >
+        <MdHome size={20} aria-hidden="true" />
+        <span>Home</span>
+      </button>
+      <button
+        type="button"
+        className="mobile-bottom-btn"
+        onClick={() => (user ? onOpenProfile() : onOpenAuth())}
+      >
+        <MdPerson size={20} aria-hidden="true" />
+        <span>{user ? 'Profile' : 'Sign In'}</span>
+      </button>
+      {(!user || user.role === 'customer') && (
+        <button
+          type="button"
+          className="mobile-bottom-btn mobile-bottom-cart"
+          onClick={onOpenCart}
+          aria-label="Cart"
+        >
+          <FaShoppingCart size={18} aria-hidden="true" />
+          <span>Cart</span>
+          {cartCount > 0 && <span className="mobile-bottom-badge">{cartCount}</span>}
+        </button>
+      )}
+    </nav>
     </>
   );
 }
