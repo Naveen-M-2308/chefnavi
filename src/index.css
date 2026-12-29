@@ -1538,9 +1538,6 @@ img {
 }
 
 @media (max-width: 600px) {
-  body {
-    padding-bottom: 84px;
-  }
   .nav-inner {
     padding: 10px 12px;
     gap: 6px;
@@ -1554,7 +1551,7 @@ img {
     display: none;
   }
   .whatsapp-fab {
-    bottom: 82px;
+    bottom: 20px;
     right: 14px;
     padding: 10px 14px;
     font-size: 12.5px;
@@ -3120,15 +3117,17 @@ html.dark .legal-section-block code {
 @media (max-width: 767px) {
   .chefnavi-action-dock-header .dock-shell {
     min-height: 64px;
-    padding: 8px 12px;
-    gap: 8px;
+    padding: 8px 10px;
+    gap: 6px;
   }
   .chefnavi-action-dock-header .dock-hamburger {
     display: inline-flex;
   }
   .chefnavi-action-dock-header .dock-left {
     flex: 1;
-    justify-content: space-between;
+    justify-content: flex-start;
+    gap: 6px;
+    min-width: 0;
   }
   .chefnavi-action-dock-header .dock-brand {
     margin: 0 auto;
@@ -3143,8 +3142,12 @@ html.dark .legal-section-block code {
     padding: 0;
     gap: 2px;
   }
+  .chefnavi-action-dock-header .dock-action-btn {
+    min-width: 38px;
+    padding: 4px;
+  }
   .chefnavi-action-dock-header .dock-brand-title {
-    font-size: 18px;
+    font-size: 17px;
   }
   .chefnavi-action-dock-header .dock-brand-sub {
     display: none;

@@ -1,20 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
-import {
-  LuHouse,
-  LuUtensilsCrossed,
-  LuChefHat,
-  LuTag,
-  LuInfo,
-  LuPhone,
-  LuHandshake,
-  LuSearch,
-  LuSun,
-  LuMoon,
-  LuUser,
-  LuShoppingCart,
-} from 'react-icons/lu';
-import { MdHome, MdPerson } from 'react-icons/md';
+import { LuHouse, LuUtensilsCrossed, LuChefHat, LuTag, LuInfo, LuPhone, LuHandshake, LuSearch, LuSun, LuMoon, LuUser, LuShoppingCart } from 'react-icons/lu';
 
 export const NAV_ITEMS = [
   { id: 'home', label: 'Home', tooltip: 'Home', Icon: LuHouse },
@@ -429,7 +415,7 @@ export default function Navbar({
 
               <button
                 type="button"
-                className="dock-action-btn dock-desktop-action"
+                className="dock-action-btn"
                 onClick={user ? onOpenProfile : onOpenAuth}
                 aria-label={user ? 'My Profile' : 'Sign In'}
                 title={user ? 'My Profile' : 'Sign In'}
@@ -589,41 +575,6 @@ export default function Navbar({
           </div>
         )}
       </header>
-
-      <nav className="mobile-bottom-nav" aria-label="Mobile Quick Navigation">
-        <button
-          type="button"
-          className="mobile-bottom-btn"
-          onClick={() => {
-            setActiveNav('home');
-            onNavAction('home');
-            window.scrollTo({ top: 0, behavior: 'smooth' });
-          }}
-        >
-          <MdHome size={20} aria-hidden="true" />
-          <span>Home</span>
-        </button>
-        <button
-          type="button"
-          className="mobile-bottom-btn"
-          onClick={() => (user ? onOpenProfile() : onOpenAuth())}
-        >
-          <MdPerson size={20} aria-hidden="true" />
-          <span>{user ? 'Profile' : 'Sign In'}</span>
-        </button>
-        {(!user || user.role === 'customer') && (
-          <button
-            type="button"
-            className="mobile-bottom-btn mobile-bottom-cart"
-            onClick={onOpenCart}
-            aria-label="Cart"
-          >
-            <LuShoppingCart size={18} strokeWidth={1.8} aria-hidden="true" />
-            <span>Cart</span>
-            {cartCount > 0 && <span className="mobile-bottom-badge">{cartCount}</span>}
-          </button>
-        )}
-      </nav>
     </>
   );
 }
