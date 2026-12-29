@@ -1,16 +1,34 @@
 import { useEffect, useRef, useState } from 'react';
 import LocationPicker, { hasEntrance } from './LocationPicker';
 import { api } from '../api';
+import { safeSessionStorage } from '../utils/safeStorage';
+
+function generateSecureUuid() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  throw new Error('Secure browser cryptography is required for checkout. Please use an updated HTTPS browser.');
+}
 
 // Store only the digest and nonce. A timed-out submit can reuse the same checkout.
 async function checkoutId(payload, user) {
-  if (!crypto.subtle || !crypto.randomUUID) throw new Error('Use HTTPS or localhost for secure checkout.');
+  const next = generateSecureUuid();
+  if (typeof crypto === 'undefined' || !crypto.subtle?.digest) {
+    return next;
+  }
   const data = new TextEncoder().encode(JSON.stringify([user?.id, payload]));
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data))).join('.');
-  const [previous, id] = (sessionStorage.getItem('cn_attempt') || '').split('/');
+  const [previous, id] = (safeSessionStorage.getItem('cn_attempt') || '').split('/');
   if (previous === digest && id) return id;
-  const next = crypto.randomUUID();
-  sessionStorage.setItem('cn_attempt', digest + '/' + next);
+  safeSessionStorage.setItem('cn_attempt', digest + '/' + next);
   return next;
 }
 
@@ -116,7 +134,7 @@ export default function CartDrawer({
   }
 
   function placed(order) {
-    sessionStorage.removeItem('cn_attempt');
+    safeSessionStorage.removeItem('cn_attempt');
     finishSubmission();
     setPromo(null);
     setPromoInput('');

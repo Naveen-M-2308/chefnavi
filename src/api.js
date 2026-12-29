@@ -1,4 +1,5 @@
 import axios from 'axios';
+import { safeLocalStorage } from './utils/safeStorage';
 
 const http = axios.create({
   timeout: 25000,
@@ -8,19 +9,45 @@ const http = axios.create({
 });
 
 // Retire script-readable access tokens from older versions.
-localStorage.removeItem('chefnavi_token');
+safeLocalStorage.removeItem('chefnavi_token');
 
-async function request(method, url, data, params, headers) {
-  try {
-    const res = await http.request({ method, url, data, params, headers });
-    return res.data;
-  } catch (err) {
-    if (err.response?.status === 401 && !url.startsWith('/auth/') && !url.includes('login') && !url.includes('payment')) {
-      window.dispatchEvent(new Event('session-expired'));
+let inFlightSession = null;
+
+async function request(method, url, data, params, headers, extraConfig = {}) {
+  const maxRetries = method === 'GET' && extraConfig.retry ? 1 : 0;
+  let lastErr;
+  for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+    try {
+      const res = await http.request({
+        method,
+        url,
+        data,
+        params,
+        headers,
+        timeout: extraConfig.timeout || 25000,
+      });
+      return res.data;
+    } catch (err) {
+      lastErr = err;
+      const status = err.response?.status;
+      const isTransient = !status || status >= 502 || err.code === 'ECONNABORTED';
+      if (attempt < maxRetries && isTransient) {
+        await new Promise((r) => setTimeout(r, 600));
+        continue;
+      }
+      if (status === 401 && !url.startsWith('/auth/') && !url.includes('login') && !url.includes('payment')) {
+        window.dispatchEvent(new Event('session-expired'));
+      }
+      const msg = err.response?.data?.message || err.message || 'Request failed';
+      throw Object.assign(new Error(msg), {
+        code: err.response?.data?.code,
+        status,
+        isNetworkError: !err.response,
+        isTimeout: err.code === 'ECONNABORTED',
+      });
     }
-    const msg = err.response?.data?.message || err.message || 'Request failed';
-    throw Object.assign(new Error(msg), { code: err.response?.data?.code });
   }
+  throw lastErr;
 }
 
 async function downloadFile(path, filename) {
@@ -37,12 +64,22 @@ async function downloadFile(path, filename) {
 
 export const api = {
   // Public & Auth
-  getDishes: (params = {}) => request('GET', '/dishes', undefined, params),
+  getDishes: (params = {}) => request('GET', '/dishes', undefined, params, undefined, { retry: true }),
   login: (payload) => request('POST', '/auth/login', payload),
   register: (payload) => request('POST', '/auth/register', payload),
   googleLogin: (credential) => request('POST', '/auth/google', { credential }),
   truecallerLogin: (payload) => request('POST', '/auth/truecaller', payload),
-  session: () => request('GET', '/auth/session'),
+  session: () => {
+    if (!inFlightSession) {
+      inFlightSession = request('GET', '/auth/session', undefined, undefined, undefined, {
+        retry: true,
+        timeout: 8000,
+      }).finally(() => {
+        inFlightSession = null;
+      });
+    }
+    return inFlightSession;
+  },
   sessions: () => request('GET', '/auth/sessions'),
   logout: all => request('POST', all ? '/auth/logout-all' : '/auth/logout'),
   syncRefund: id => request('POST', '/admin/orders/' + id + '/refund'),
@@ -161,6 +198,6 @@ export const api = {
 };
 
 function guestHeaders(number) {
-  const token = localStorage.getItem('order-' + number.toUpperCase());
+  const token = safeLocalStorage.getItem('order-' + number.toUpperCase());
   return token ? { 'X-Order-Token': token } : {};
 }

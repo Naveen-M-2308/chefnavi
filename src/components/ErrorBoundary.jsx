@@ -1,4 +1,5 @@
 import { Component } from 'react';
+import { safeSessionStorage } from '../utils/safeStorage';
 
 function isChunkLoadError(errorOrMessage) {
   const msg = typeof errorOrMessage === 'string' ? errorOrMessage : errorOrMessage?.message || '';
@@ -19,9 +20,9 @@ export default class ErrorBoundary extends Component {
   componentDidCatch(error) {
     if (!isChunkLoadError(error)) return;
     try {
-      const last = Number(sessionStorage.getItem('cn_chunk_reload') || 0);
+      const last = Number(safeSessionStorage.getItem('cn_chunk_reload') || 0);
       if (Date.now() - last > 10000) {
-        sessionStorage.setItem('cn_chunk_reload', String(Date.now()));
+        safeSessionStorage.setItem('cn_chunk_reload', String(Date.now()));
         window.location.reload();
       }
     } catch { /* ignore storage errors */ }

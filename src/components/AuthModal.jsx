@@ -4,6 +4,70 @@ import { api } from '../api';
 
 const GOOGLE_CLIENT_ID = import.meta.env.VITE_GOOGLE_CLIENT_ID;
 
+let googleSdkPromise = null;
+let googleInitializedFor = null;
+let activeCredentialHandler = null;
+
+function loadGoogleSdk(timeoutMs = 6000) {
+  if (typeof window === 'undefined') return Promise.reject(new Error('No window'));
+  if (window.google?.accounts?.id) return Promise.resolve(window.google);
+  if (googleSdkPromise) return googleSdkPromise;
+
+  googleSdkPromise = new Promise((resolve, reject) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      googleSdkPromise = null;
+      reject(new Error('Google SDK timeout'));
+    }, timeoutMs);
+
+    const existing = document.querySelector('script[src*="accounts.google.com/gsi/client"]');
+    const script = existing || document.createElement('script');
+
+    const handleLoad = () => {
+      if (window.google?.accounts?.id) {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(window.google);
+        }
+      } else {
+        setTimeout(() => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          if (window.google?.accounts?.id) resolve(window.google);
+          else {
+            googleSdkPromise = null;
+            reject(new Error('Google SDK unavailable'));
+          }
+        }, 250);
+      }
+    };
+
+    const handleError = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      googleSdkPromise = null;
+      reject(new Error('Google SDK blocked'));
+    };
+
+    script.addEventListener('load', handleLoad, { once: true });
+    script.addEventListener('error', handleError, { once: true });
+
+    if (!existing) {
+      script.src = 'https://accounts.google.com/gsi/client';
+      script.async = true;
+      script.defer = true;
+      document.head.appendChild(script);
+    }
+  });
+
+  return googleSdkPromise;
+}
+
 export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
   const [mode, setMode] = useState('login'); // 'login' | 'register' | 'email_otp'
   const [name, setName] = useState('');
@@ -17,59 +81,64 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [gsiStatus, setGsiStatus] = useState(GOOGLE_CLIENT_ID ? 'loading' : 'unavailable');
+  const [gsiAttempt, setGsiAttempt] = useState(0);
   const googleBtnRef = useRef(null);
 
   useEffect(() => {
-    if (!isOpen || !GOOGLE_CLIENT_ID || !googleBtnRef.current) return;
-
-    function initGoogle() {
-      if (!window.google?.accounts?.id || !googleBtnRef.current) return;
-      googleBtnRef.current.innerHTML = '';
-      window.google.accounts.id.initialize({
-        client_id: GOOGLE_CLIENT_ID,
-        callback: async (response) => {
-          if (!response?.credential) return;
-          setError('');
-          setLoading(true);
-          try {
-            const data = await api.googleLogin(response.credential);
-            onAuthSuccess(data.user);
-            onClose();
-          } catch (err) {
-            setError(err.message);
-          } finally {
-            setLoading(false);
-          }
-        },
-      });
-      window.google.accounts.id.renderButton(googleBtnRef.current, {
-        theme: 'outline',
-        size: 'large',
-        width: '100%',
-        text: 'continue_with',
-        shape: 'pill',
-      });
-    }
-
-    if (window.google?.accounts?.id) {
-      initGoogle();
-    } else {
-      if (!document.querySelector('script[src*="accounts.google.com/gsi/client"]')) {
-        const s = document.createElement('script');
-        s.src = 'https://accounts.google.com/gsi/client';
-        s.async = true;
-        s.defer = true;
-        document.head.appendChild(s);
+    activeCredentialHandler = async (response) => {
+      if (!response?.credential) return;
+      setError('');
+      setLoading(true);
+      try {
+        const data = await api.googleLogin(response.credential);
+        onAuthSuccess(data.user);
+        onClose();
+      } catch (err) {
+        setError(err.message);
+      } finally {
+        setLoading(false);
       }
-      const timer = setInterval(() => {
-        if (window.google?.accounts?.id) {
-          clearInterval(timer);
-          initGoogle();
-        }
-      }, 200);
-      return () => clearInterval(timer);
+    };
+  }, [onAuthSuccess, onClose]);
+
+  useEffect(() => {
+    if (!isOpen || !GOOGLE_CLIENT_ID) {
+      if (!GOOGLE_CLIENT_ID) setGsiStatus('unavailable');
+      return undefined;
     }
-  }, [isOpen, onAuthSuccess, onClose]);
+
+    let cancelled = false;
+    setGsiStatus(window.google?.accounts?.id ? 'ready' : 'loading');
+
+    loadGoogleSdk(6000)
+      .then(() => {
+        if (cancelled || !googleBtnRef.current || !window.google?.accounts?.id) return;
+        if (googleInitializedFor !== GOOGLE_CLIENT_ID) {
+          window.google.accounts.id.initialize({
+            client_id: GOOGLE_CLIENT_ID,
+            callback: (resp) => activeCredentialHandler?.(resp),
+          });
+          googleInitializedFor = GOOGLE_CLIENT_ID;
+        }
+        googleBtnRef.current.innerHTML = '';
+        window.google.accounts.id.renderButton(googleBtnRef.current, {
+          theme: 'outline',
+          size: 'large',
+          width: '100%',
+          text: 'continue_with',
+          shape: 'pill',
+        });
+        setGsiStatus('ready');
+      })
+      .catch(() => {
+        if (!cancelled) setGsiStatus('unavailable');
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOpen, gsiAttempt]);
 
   if (!isOpen) return null;
 
@@ -133,7 +202,40 @@ export default function AuthModal({ isOpen, onClose, onAuthSuccess }) {
         {error && <div className="error-banner">{error}</div>}
 
         <div style={{ marginBottom: 16 }}>
-          <div ref={googleBtnRef} style={{ display: 'flex', justifyContent: 'center' }} />
+          <div ref={googleBtnRef} style={{ display: gsiStatus === 'ready' ? 'flex' : 'none', justifyContent: 'center' }} />
+          {gsiStatus === 'loading' && (
+            <div style={{ textAlign: 'center', fontSize: 13, color: 'var(--ink-muted)', padding: '8px 0' }}>
+              Loading Google Sign-In…
+            </div>
+          )}
+          {gsiStatus === 'unavailable' && (
+            <div
+              role="status"
+              style={{
+                padding: '10px 12px',
+                borderRadius: 12,
+                background: 'var(--surface-alt)',
+                border: '1px solid var(--border)',
+                fontSize: 12.5,
+                color: 'var(--ink-muted)',
+                display: 'flex',
+                justifyContent: 'space-between',
+                alignItems: 'center',
+                gap: 10,
+              }}
+            >
+              <span>Google Sign-In is currently unavailable. Please continue using email or try again.</span>
+              {GOOGLE_CLIENT_ID && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  onClick={() => setGsiAttempt((n) => n + 1)}
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
         </div>
 
         <div

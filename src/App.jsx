@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react';
 import { useScrollReveal } from './hooks/useScrollReveal';
+import { safeLocalStorage } from './utils/safeStorage';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { api } from './api';
 import Navbar from './components/Navbar';
@@ -49,11 +50,8 @@ export default function App() {
   const [sort, setSort] = useState('featured');
 
   const [cart, setCart] = useState(() => {
-    try {
-      return JSON.parse(localStorage.getItem('chefnavi_cart') || '[]');
-    } catch {
-      return [];
-    }
+    const saved = safeLocalStorage.getJSON('chefnavi_cart', []);
+    return Array.isArray(saved) ? saved : [];
   });
   const [cartOpen, setCartOpen] = useState(false);
   const [authOpen, setAuthOpen] = useState(false);
@@ -67,10 +65,12 @@ export default function App() {
   const [contactOpen, setContactOpen] = useState(false);
   const [offersOpen, setOffersOpen] = useState(false);
   const [roleView, setRoleView] = useState(null); // 'restaurant' | 'delivery' | null
-  const [theme, setTheme] = useState(() => localStorage.getItem('chefnavi_theme') || 'light');
+  const [theme, setTheme] = useState(() => safeLocalStorage.getItem('chefnavi_theme') || 'light');
 
   const [user, setUser] = useState(null);
   const [sessionChecked, setSessionChecked] = useState(false);
+  const [sessionWaitTimedOut, setSessionWaitTimedOut] = useState(false);
+  const authVersionRef = useRef(0);
   const location = useLocation();
   const navigate = useNavigate();
   const storefrontRef = useRef(null);
@@ -78,23 +78,38 @@ export default function App() {
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', theme === 'dark');
-    localStorage.setItem('chefnavi_theme', theme);
+    safeLocalStorage.setItem('chefnavi_theme', theme);
   }, [theme]);
 
   useEffect(() => {
-    localStorage.setItem('chefnavi_cart', JSON.stringify(cart));
+    safeLocalStorage.setJSON('chefnavi_cart', cart);
   }, [cart]);
 
   useEffect(() => {
     let active = true;
-    api.session().then(({ user }) => {
-      if (!active || !user) return;
-      setUser(user);
-      if (user.role === 'delivery') setRoleView('delivery');
-      if (user.role === 'admin') setAdminOpen(true);
-    }).catch(() => setError('Unable to restore session. Reconnect and reload.'))
-      .finally(() => { if (active) setSessionChecked(true); });
-    return () => { active = false; };
+    const reqVersion = authVersionRef.current;
+    const waitTimer = setTimeout(() => {
+      if (active) setSessionWaitTimedOut(true);
+    }, 2500);
+
+    api.session().then(({ user: sessionUser }) => {
+      if (!active || authVersionRef.current !== reqVersion || !sessionUser) return;
+      setUser(sessionUser);
+      if (sessionUser.role === 'delivery') setRoleView('delivery');
+      if (sessionUser.role === 'admin') setAdminOpen(true);
+    }).catch((err) => {
+      if (!active || authVersionRef.current !== reqVersion) return;
+      if (!err?.isNetworkError && err?.status !== 401) {
+        setError('Unable to restore session. Reconnect and reload.');
+      }
+    }).finally(() => {
+      clearTimeout(waitTimer);
+      if (active) setSessionChecked(true);
+    });
+    return () => {
+      active = false;
+      clearTimeout(waitTimer);
+    };
   }, []);
 
   useEffect(() => {
@@ -243,7 +258,7 @@ export default function App() {
   }
 
   if (location.pathname === '/admin') {
-    if (!sessionChecked) return routeFallback;
+    if (!sessionChecked && !sessionWaitTimedOut) return routeFallback;
     return (
       <ErrorBoundary>
         <Suspense fallback={routeFallback}>
@@ -255,6 +270,7 @@ export default function App() {
           ) : (
             <AdminLogin
               onLoginSuccess={(loggedInUser) => {
+                authVersionRef.current += 1;
                 setUser(loggedInUser);
                 setAdminOpen(true);
               }}
@@ -267,7 +283,7 @@ export default function App() {
   }
 
   if (location.pathname === '/delivery') {
-    if (!sessionChecked) return routeFallback;
+    if (!sessionChecked && !sessionWaitTimedOut) return routeFallback;
     if (user?.role === 'delivery') {
       return (
         <ErrorBoundary>
@@ -288,6 +304,7 @@ export default function App() {
             initialRole="delivery"
             onClose={() => navigate('/')}
             onAuthSuccess={(loggedInUser) => {
+              authVersionRef.current += 1;
               setUser(loggedInUser);
               if (loggedInUser?.role === 'delivery') setRoleView('delivery');
               else if (loggedInUser?.role === 'restaurant') navigate('/restaurant');
@@ -299,7 +316,7 @@ export default function App() {
   }
 
   if (location.pathname === '/restaurant') {
-    if (!sessionChecked) return routeFallback;
+    if (!sessionChecked && !sessionWaitTimedOut) return routeFallback;
     if (user?.role === 'restaurant') {
       return (
         <ErrorBoundary>
