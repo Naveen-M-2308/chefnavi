@@ -1,12 +1,28 @@
-import { useRef, useState } from 'react';
-import { FaShoppingCart } from 'react-icons/fa';
+import { useEffect, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import {
+  LuHouse,
+  LuUtensilsCrossed,
+  LuChefHat,
+  LuTag,
+  LuInfo,
+  LuPhone,
+  LuHandshake,
+  LuSearch,
+  LuSun,
+  LuMoon,
+  LuUser,
+  LuShoppingCart,
+} from 'react-icons/lu';
 import { MdHome, MdPerson } from 'react-icons/md';
 
 export const NAV_ITEMS = [
-  { id: 'home', label: 'Home' },
+  { id: 'home', label: 'Home', tooltip: 'Home', Icon: LuHouse },
   {
     id: 'menu',
     label: 'Menu',
+    tooltip: 'Menu',
+    Icon: LuUtensilsCrossed,
     children: [
       { label: 'Signature Bowls', action: { category: 'Signature Bowls' } },
       { label: 'Wood-Fired Pizza', action: { category: 'Wood-Fired Pizza' } },
@@ -20,6 +36,8 @@ export const NAV_ITEMS = [
   {
     id: 'specials',
     label: 'Specials',
+    tooltip: 'Specials',
+    Icon: LuChefHat,
     children: [
       { label: "Chef's Recommended", action: { sort: 'featured', category: 'All' } },
       { label: 'Pure Veg Picks', action: { vegOnly: true, category: 'All' } },
@@ -27,9 +45,10 @@ export const NAV_ITEMS = [
       { label: 'Top Rated (4.8★+)', action: { sort: 'rating', category: 'All' } },
     ],
   },
-  { id: 'offers', label: 'Offers' },
-  { id: 'contact', label: 'Contact' },
-  { id: 'about', label: 'About' },
+  { id: 'offers', label: 'Offers', tooltip: 'Offers', Icon: LuTag },
+  { id: 'about', label: 'About', tooltip: 'About Us', Icon: LuInfo },
+  { id: 'contact', label: 'Contact', tooltip: 'Contact Us', Icon: LuPhone },
+  { id: 'partners', label: 'Partners', tooltip: 'Partners', Icon: LuHandshake, isPartners: true },
 ];
 
 export default function Navbar({
@@ -46,295 +65,565 @@ export default function Navbar({
   onOpenRoleDashboard,
   onOpenProfile,
 }) {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const [activeNav, setActiveNav] = useState('home');
   const [openDropdown, setOpenDropdown] = useState(null);
   const [mobileOpen, setMobileOpen] = useState(false);
-  const closeTimerRef = useRef(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [hoveredId, setHoveredId] = useState(null);
 
-  function handleMouseEnter(id) {
+  const headerRef = useRef(null);
+  const gsapRef = useRef(null);
+  const closeTimerRef = useRef(null);
+  const openedByHoverRef = useRef(null);
+  const searchTriggerRef = useRef(null);
+  const searchInputRef = useRef(null);
+  const mobileCloseRef = useRef(null);
+  const mobileTriggerRef = useRef(null);
+  const iconRefs = useRef({});
+  const tooltipRefs = useRef({});
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return undefined;
+    let cancelled = false;
+    import('gsap').then(({ default: gsap }) => {
+      if (!cancelled) gsapRef.current = gsap;
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (location.pathname === '/admin') setActiveNav('partners');
+    else if (location.pathname === '/restaurant') setActiveNav('partners');
+    else if (location.pathname === '/delivery') setActiveNav('partners');
+    else if (location.pathname === '/') setActiveNav((prev) => prev || 'home');
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!searchOpen) return undefined;
+    const t = setTimeout(() => searchInputRef.current?.focus(), 40);
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setSearchOpen(false);
+        searchTriggerRef.current?.focus();
+      }
+    };
+    const onClickOutside = (e) => {
+      if (headerRef.current && !headerRef.current.contains(e.target)) {
+        setSearchOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onClickOutside);
+    return () => {
+      clearTimeout(t);
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onClickOutside);
+    };
+  }, [searchOpen]);
+
+  useEffect(() => {
+    if (!mobileOpen) return undefined;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    const focusTimer = setTimeout(() => mobileCloseRef.current?.focus(), 50);
+
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setMobileOpen(false);
+        mobileTriggerRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => {
+      clearTimeout(focusTimer);
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [mobileOpen]);
+
+  useEffect(() => {
+    return () => {
+      if (closeTimerRef.current) clearTimeout(closeTimerRef.current);
+      const gsap = gsapRef.current;
+      if (gsap) {
+        gsap.killTweensOf(Object.values(iconRefs.current));
+        gsap.killTweensOf(Object.values(tooltipRefs.current));
+      }
+    };
+  }, []);
+
+  function animateIconIn(id) {
+    setHoveredId(id);
+    const gsap = gsapRef.current;
+    const iconEl = iconRefs.current[id];
+    const tipEl = tooltipRefs.current[id];
+    if (!gsap || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (iconEl) {
+      gsap.to(iconEl, { y: -3, scale: 1.1, duration: 0.2, ease: 'power2.out', overwrite: 'auto' });
+    }
+    if (tipEl) {
+      gsap.fromTo(
+        tipEl,
+        { opacity: 0, y: -4 },
+        { opacity: 1, y: 0, duration: 0.2, ease: 'power2.out', overwrite: 'auto' }
+      );
+    }
+  }
+
+  function animateIconOut(id) {
+    setHoveredId((prev) => (prev === id ? null : prev));
+    const gsap = gsapRef.current;
+    const iconEl = iconRefs.current[id];
+    const tipEl = tooltipRefs.current[id];
+    if (!gsap || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    if (iconEl) {
+      gsap.to(iconEl, { y: 0, scale: 1, duration: 0.2, ease: 'power2.out', overwrite: 'auto' });
+    }
+    if (tipEl) {
+      gsap.to(tipEl, { opacity: 0, y: -4, duration: 0.16, ease: 'power2.out', overwrite: 'auto' });
+    }
+  }
+
+  function handleMouseEnter(item) {
     if (closeTimerRef.current) {
       clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
     }
-    setOpenDropdown(id);
+    animateIconIn(item.id);
+    if (item.children || item.isPartners) {
+      openedByHoverRef.current = item.id;
+      setOpenDropdown(item.id);
+    }
   }
 
-  function handleMouseLeave() {
-    closeTimerRef.current = setTimeout(() => {
-      setOpenDropdown(null);
-    }, 1000);
+  function handleMouseLeave(item) {
+    animateIconOut(item.id);
+    if (openedByHoverRef.current === item.id) openedByHoverRef.current = null;
+    if (item.children || item.isPartners) {
+      closeTimerRef.current = setTimeout(() => {
+        setOpenDropdown(null);
+      }, 260);
+    }
   }
 
   function handleItemClick(item) {
-    if (item.children) {
+    if (item.children || item.isPartners) {
+      if (openedByHoverRef.current === item.id) {
+        openedByHoverRef.current = null;
+        setOpenDropdown(item.id);
+        return;
+      }
       setOpenDropdown((prev) => (prev === item.id ? null : item.id));
       return;
     }
+    setActiveNav(item.id);
     setOpenDropdown(null);
     onNavAction(item.id);
   }
 
-  function handleSubClick(sub) {
+  function handleSubClick(parentId, sub) {
+    setActiveNav(parentId);
     setOpenDropdown(null);
     onNavAction('sub', sub.action);
   }
 
+  function handleSearchSubmit(e) {
+    e.preventDefault();
+    document.getElementById('menu-section')?.scrollIntoView({ behavior: 'smooth' });
+  }
+
   return (
     <>
-      <div
-        className="top-promo-bar"
-        style={{
-          background: '#1e293b',
-          color: 'rgba(248,250,252,0.88)',
-          fontSize: 12,
-          borderBottom: '1px solid rgba(255,255,255,0.1)',
-        }}
-      >
-        <div
-          style={{
-            maxWidth: 1240,
-            margin: '0 auto',
-            padding: '6px 24px',
-            display: 'flex',
-            justifyContent: 'space-between',
-            alignItems: 'center',
-            flexWrap: 'wrap',
-            gap: 8,
-          }}
-        >
-          <span>🔥 Fresh Chef-Curated Meals · 25 Min Delivery · Use Code <strong>CHEF20</strong></span>
-          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}>
-            <a href="https://facebook.com" target="_blank" rel="noopener noreferrer" aria-label="Facebook" style={{ color: '#fff' }}>
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M13.5 22v-8h2.7l.4-3h-3.1V9.1c0-.9.3-1.5 1.6-1.5h1.6V4.9c-.3 0-1.3-.1-2.4-.1-2.4 0-4 1.4-4 4.1V11H7.5v3h2.8v8h3.2z" /></svg>
-            </a>
-            <a href="https://instagram.com" target="_blank" rel="noopener noreferrer" aria-label="Instagram" style={{ color: '#fff' }}>
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2"><rect x="2" y="2" width="20" height="20" rx="5" /><circle cx="12" cy="12" r="4" /><circle cx="17.5" cy="6.5" r="1" fill="currentColor" stroke="none" /></svg>
-            </a>
-            <a href="https://youtube.com" target="_blank" rel="noopener noreferrer" aria-label="YouTube" style={{ color: '#fff' }}>
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2"><path d="M22.54 6.42a2.78 2.78 0 0 0-1.94-2C18.88 4 12 4 12 4s-6.88 0-8.6.46a2.78 2.78 0 0 0-1.94 2A29 29 0 0 0 1 12a29 29 0 0 0 .46 5.58 2.78 2.78 0 0 0 1.94 2C5.12 20 12 20 12 20s6.88 0 8.6-.46a2.78 2.78 0 0 0 1.94-2A29 29 0 0 0 23 12a29 29 0 0 0-.46-5.58z" /><polygon points="9.75 15.02 15.5 12 9.75 8.98 9.75 15.02" fill="currentColor" stroke="none" /></svg>
-            </a>
-            <a href="https://x.com" target="_blank" rel="noopener noreferrer" aria-label="X" style={{ color: '#fff' }}>
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M18.244 2.25h3.308l-7.227 8.26 8.502 11.24H16.17l-5.214-6.817L4.99 21.75H1.68l7.73-8.835L1.254 2.25H8.08l4.713 6.231zm-1.161 17.52h1.833L7.084 4.126H5.117z" /></svg>
-            </a>
-            <a href="https://threads.net" target="_blank" rel="noopener noreferrer" aria-label="Threads" style={{ color: '#fff' }}>
-              <svg viewBox="0 0 24 24" width="14" height="14" fill="currentColor"><path d="M12.186 24h-.007c-3.581-.024-6.334-1.205-8.184-3.509C2.35 18.44 1.5 15.586 1.472 12.01v-.017c.03-3.579.879-6.43 2.525-8.482C5.845 1.205 8.6.024 12.18 0h.014c2.746.02 5.043.725 6.826 2.098 1.677 1.29 2.858 3.13 3.509 5.467l-2.04.563c-1.108-4.017-3.924-6.06-8.3-6.085-5.736.038-8.606 3.363-8.645 9.956.039 6.592 2.91 9.917 8.645 9.955 2.755-.019 4.863-.703 6.447-2.092 1.72-1.508 2.515-3.635 2.362-6.322-.105-1.855-.817-3.322-2.058-4.243-.594-.441-1.32-.757-2.16-.943-.285 2.047-1.12 3.577-2.487 4.552-1.196.854-2.707 1.247-4.371 1.137-2.615-.173-4.39-1.766-4.525-4.06-.074-1.26.35-2.388 1.194-3.175.878-.82 2.13-1.265 3.622-1.287 1.178-.017 2.265.17 3.24.556-.214-1.22-.77-2.036-1.737-2.502-.77-.37-1.737-.488-2.796-.341l-.29-2.08c1.434-.2 2.773-.043 3.876.49 1.662.801 2.662 2.345 2.97 4.59.68.268 1.304.607 1.855 1.016 1.675 1.244 2.642 3.163 2.798 5.55.197 3.31-.827 6.017-2.963 7.89-1.958 1.716-4.585 2.602-7.807 2.625zm-.416-7.612c1.196.08 2.212-.175 2.937-.693.83-.592 1.375-1.56 1.58-2.815-.79-.253-1.662-.377-2.602-.363-1.736.026-2.818.818-2.752 2.018.07 1.213 1.072 1.773 2.837 1.853z" /></svg>
-            </a>
-          </div>
-        </div>
-      </div>
-      <header className="navbar">
-      <div className="nav-inner">
-        <div className="brand" onClick={() => onNavAction('home')}>
-          <img
-            src="/chefnavi-logo.webp"
-            alt=""
-            width={40}
-            height={40}
-            decoding="async"
-            style={{ width: 40, height: 40, borderRadius: 12, objectFit: 'cover' }}
-          />
-          <div className="brand-text">
-            <span className="brand-title">CHEFNAVI</span>
-            <span className="brand-sub">Gourmet Kitchen</span>
-          </div>
-        </div>
-
-        <nav className="primary-nav" aria-label="Primary Navigation">
-          {NAV_ITEMS.map((item) => (
-            <div
-              key={item.id}
-              className={`nav-item ${openDropdown === item.id ? 'open' : ''}`}
-              onMouseEnter={() => item.children && handleMouseEnter(item.id)}
-              onMouseLeave={() => item.children && handleMouseLeave()}
+      <header ref={headerRef} className="chefnavi-action-dock-header">
+        <div className="dock-shell">
+          {/* LEFT: Mobile Hamburger + Brand Identity */}
+          <div className="dock-left">
+            <button
+              ref={mobileTriggerRef}
+              type="button"
+              className="dock-hamburger"
+              onClick={() => setMobileOpen((o) => !o)}
+              aria-label="Toggle Menu"
+              aria-expanded={mobileOpen}
             >
+              {mobileOpen ? '✕' : '☰'}
+            </button>
+
+            <a
+              href="#top"
+              className="dock-brand"
+              onClick={(e) => {
+                e.preventDefault();
+                setActiveNav('home');
+                onNavAction('home');
+              }}
+            >
+              <img
+                src="/chefnavi-logo.webp"
+                alt="CHEFNAVI"
+                width={38}
+                height={38}
+                decoding="async"
+                className="dock-logo"
+              />
+              <div className="dock-brand-text">
+                <span className="dock-brand-title">CHEFNAVI</span>
+                <span className="dock-brand-sub">Gourmet Kitchen</span>
+              </div>
+            </a>
+          </div>
+
+          {/* CENTER: Icon-Only Navigation with GSAP Tooltips */}
+          <nav className="dock-center-nav" aria-label="Primary Navigation">
+            {NAV_ITEMS.map((item) => {
+              const IconComp = item.Icon;
+              const isActive = activeNav === item.id;
+              const hasMenu = Boolean(item.children || item.isPartners);
+              const isOpen = openDropdown === item.id;
+              const tipVisible = hoveredId === item.id;
+
+              return (
+                <div
+                  key={item.id}
+                  className={`dock-nav-item ${isOpen ? 'open' : ''}`}
+                  onMouseEnter={() => handleMouseEnter(item)}
+                  onMouseLeave={() => handleMouseLeave(item)}
+                >
+                  <button
+                    type="button"
+                    className={`dock-nav-btn ${isActive ? 'active' : ''}`}
+                    onClick={() => handleItemClick(item)}
+                    onFocus={() => animateIconIn(item.id)}
+                    onBlur={() => animateIconOut(item.id)}
+                    aria-label={item.tooltip}
+                    aria-current={isActive ? 'page' : undefined}
+                    aria-expanded={hasMenu ? isOpen : undefined}
+                    aria-haspopup={hasMenu ? 'menu' : undefined}
+                  >
+                    <span
+                      ref={(el) => {
+                        iconRefs.current[item.id] = el;
+                      }}
+                      className="dock-nav-icon-wrap"
+                    >
+                      <IconComp size={22} strokeWidth={1.8} aria-hidden="true" />
+                    </span>
+                  </button>
+
+                  <span
+                    ref={(el) => {
+                      tooltipRefs.current[item.id] = el;
+                    }}
+                    className={`dock-tooltip ${tipVisible ? 'visible' : ''}`}
+                    role="tooltip"
+                  >
+                    {item.tooltip}
+                  </span>
+
+                  {item.children && (
+                    <div className="dock-dropdown" role="menu">
+                      {item.children.map((sub) => (
+                        <button
+                          key={sub.label}
+                          type="button"
+                          className="dock-dropdown-item"
+                          role="menuitem"
+                          onClick={() => handleSubClick(item.id, sub)}
+                        >
+                          {sub.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
+
+                  {item.isPartners && (
+                    <div className="dock-dropdown" role="menu">
+                      {user && (user.role === 'restaurant' || user.role === 'delivery') ? (
+                        <button
+                          type="button"
+                          className="dock-dropdown-item"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenDropdown(null);
+                            onOpenRoleDashboard();
+                          }}
+                        >
+                          {user.role === 'restaurant' ? 'Kitchen Dashboard' : 'Rider Dashboard'}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="dock-dropdown-item"
+                          role="menuitem"
+                          onClick={() => {
+                            setOpenDropdown(null);
+                            onOpenPartner();
+                          }}
+                        >
+                          Partner Portal (Join / Sign In)
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        className="dock-dropdown-item"
+                        role="menuitem"
+                        onClick={() => {
+                          setOpenDropdown(null);
+                          navigate('/restaurant');
+                        }}
+                      >
+                        Restaurant Partner
+                      </button>
+                      <button
+                        type="button"
+                        className="dock-dropdown-item"
+                        role="menuitem"
+                        onClick={() => {
+                          setOpenDropdown(null);
+                          navigate('/delivery');
+                        }}
+                      >
+                        Delivery Partner
+                      </button>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </nav>
+
+          {/* RIGHT: Action Dock */}
+          <div className="dock-right">
+            <div className="dock-action-panel">
               <button
+                ref={searchTriggerRef}
                 type="button"
-                className="nav-link"
-                onClick={() => handleItemClick(item)}
-                aria-expanded={item.children ? openDropdown === item.id : undefined}
+                className={`dock-action-btn ${searchOpen ? 'active' : ''}`}
+                onClick={() => setSearchOpen((prev) => !prev)}
+                aria-label="Search dishes"
+                aria-expanded={searchOpen}
               >
-                {item.label}
-                {item.children && <span className="nav-caret">▾</span>}
+                <LuSearch size={19} strokeWidth={1.8} aria-hidden="true" />
+                <span className="dock-action-label">Search</span>
               </button>
 
-              {item.children && (
-                <div className="nav-dropdown" role="menu">
-                  {item.children.map((sub) => (
-                    <button
-                      key={sub.label}
-                      type="button"
-                      className="nav-dropdown-item"
-                      role="menuitem"
-                      onClick={() => handleSubClick(sub)}
-                    >
-                      {sub.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
-          ))}
-        </nav>
+              <button
+                type="button"
+                className="dock-action-btn dock-desktop-action"
+                onClick={onToggleTheme}
+                aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+                title="Toggle Light / Dark Mode"
+              >
+                {theme === 'dark' ? (
+                  <LuSun size={19} strokeWidth={1.8} aria-hidden="true" />
+                ) : (
+                  <LuMoon size={19} strokeWidth={1.8} aria-hidden="true" />
+                )}
+                <span className="dock-action-label">{theme === 'dark' ? 'Light' : 'Dark'}</span>
+              </button>
 
-        <div className="nav-search">
-          <span className="nav-search-icon">🔍</span>
-          <input
-            type="text"
-            placeholder="Search dishes..."
-            value={search}
-            onChange={(e) => onSearchChange(e.target.value)}
-          />
-        </div>
+              <button
+                type="button"
+                className="dock-action-btn dock-desktop-action"
+                onClick={user ? onOpenProfile : onOpenAuth}
+                aria-label={user ? 'My Profile' : 'Sign In'}
+                title={user ? 'My Profile' : 'Sign In'}
+              >
+                <LuUser size={19} strokeWidth={1.8} aria-hidden="true" />
+                <span className="dock-action-label">{user ? user.name.split(' ')[0] : 'Sign In'}</span>
+              </button>
 
-        <div className="nav-actions">
-          <button
-            type="button"
-            className="btn btn-ghost mobile-menu-btn"
-            onClick={() => setMobileOpen((o) => !o)}
-            aria-label="Toggle Menu"
-            aria-expanded={mobileOpen}
-          >
-            {mobileOpen ? '✕' : '☰'}
-          </button>
-          <button
-            className="btn btn-ghost desktop-only-action"
-            onClick={onToggleTheme}
-            title="Toggle Light / Dark Mode"
-            style={{ padding: '8px 12px' }}
-          >
-            {theme === 'dark' ? '☀️' : '🌙'}
-          </button>
-
-          {user && (user.role === 'restaurant' || user.role === 'delivery') ? (
-            <button className="btn btn-ghost desktop-only-action" onClick={onOpenRoleDashboard}>
-              {user.role === 'restaurant' ? '🏪 Kitchen' : '🛵 Rider'}
-            </button>
-          ) : (
-            <button className="btn btn-ghost desktop-only-action" onClick={onOpenPartner}>
-              Partners
-            </button>
-          )}
-
-          {user ? (
-            <button className="btn btn-ghost desktop-only-action" onClick={onOpenProfile} title="My Profile">
-              👤 {user.name.split(' ')[0]}
-            </button>
-          ) : (
-            <button className="btn btn-ghost desktop-only-action" onClick={onOpenAuth}>
-              Sign In
-            </button>
-          )}
-
-          {(!user || user.role === 'customer') && (
-            <button className="btn btn-primary desktop-only-action" onClick={onOpenCart} aria-label="Cart" title="Cart">
-              <FaShoppingCart size={16} aria-hidden="true" />
-              <span className="cart-badge" aria-hidden="true">{cartCount}</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {mobileOpen && (
-        <div className="mobile-drawer" role="region" aria-label="Mobile Navigation">
-          <div className="mobile-search">
-            <span className="nav-search-icon">🔍</span>
-            <input
-              type="text"
-              placeholder="Search dishes..."
-              value={search}
-              onChange={(e) => onSearchChange(e.target.value)}
-            />
-          </div>
-          <div className="mobile-nav-links">
-            {NAV_ITEMS.map((item) => (
-              <div key={item.id}>
+              {(!user || user.role === 'customer') && (
                 <button
                   type="button"
-                  className="mobile-nav-link"
+                  className="dock-action-btn dock-cart-btn"
+                  onClick={onOpenCart}
+                  aria-label="Cart"
+                  title="Cart"
+                >
+                  <span className="dock-cart-icon-wrap">
+                    <LuShoppingCart size={19} strokeWidth={1.8} aria-hidden="true" />
+                    <span className="dock-cart-badge" aria-hidden="true">{cartCount}</span>
+                  </span>
+                  <span className="dock-action-label">Cart</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Expandable Search Panel */}
+        {searchOpen && (
+          <div className="dock-search-panel" role="search">
+            <form className="dock-search-form" onSubmit={handleSearchSubmit}>
+              <LuSearch size={17} strokeWidth={1.8} aria-hidden="true" className="dock-search-svg" />
+              <input
+                ref={searchInputRef}
+                type="text"
+                placeholder="Search dishes, kitchens, or flavors..."
+                value={search}
+                onChange={(e) => onSearchChange(e.target.value)}
+                aria-label="Search dishes"
+              />
+              {search && (
+                <button
+                  type="button"
+                  className="dock-search-clear"
+                  onClick={() => onSearchChange('')}
+                  aria-label="Clear search"
+                >
+                  Clear
+                </button>
+              )}
+              <button
+                type="button"
+                className="dock-search-close"
+                onClick={() => {
+                  setSearchOpen(false);
+                  searchTriggerRef.current?.focus();
+                }}
+                aria-label="Close search"
+              >
+                ✕
+              </button>
+            </form>
+          </div>
+        )}
+
+        {/* Mobile & Tablet Navigation Drawer */}
+        {mobileOpen && (
+          <div className="mobile-drawer dock-mobile-drawer" role="dialog" aria-modal="true" aria-label="Mobile Navigation">
+            <div className="dock-drawer-head">
+              <span className="dock-drawer-label">Navigation</span>
+              <button
+                ref={mobileCloseRef}
+                type="button"
+                className="dock-drawer-close"
+                onClick={() => {
+                  setMobileOpen(false);
+                  mobileTriggerRef.current?.focus();
+                }}
+                aria-label="Close Menu"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="mobile-search">
+              <span className="nav-search-icon" aria-hidden="true">🔍</span>
+              <input
+                type="text"
+                placeholder="Search dishes..."
+                value={search}
+                onChange={(e) => onSearchChange(e.target.value)}
+              />
+            </div>
+
+            <div className="mobile-nav-links">
+              {NAV_ITEMS.map((item) => {
+                const IconComp = item.Icon;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    className={`mobile-nav-link dock-mobile-link ${activeNav === item.id ? 'active' : ''}`}
+                    aria-current={activeNav === item.id ? 'page' : undefined}
+                    onClick={() => {
+                      setActiveNav(item.id);
+                      if (item.isPartners) {
+                        if (user && (user.role === 'restaurant' || user.role === 'delivery')) {
+                          onOpenRoleDashboard();
+                        } else {
+                          onOpenPartner();
+                        }
+                      } else if (item.children) {
+                        onNavAction('sub', item.children[0].action);
+                      } else {
+                        onNavAction(item.id);
+                      }
+                      setMobileOpen(false);
+                    }}
+                  >
+                    <IconComp size={18} strokeWidth={1.8} aria-hidden="true" />
+                    <span>{item.tooltip}</span>
+                  </button>
+                );
+              })}
+
+              <div className="dock-drawer-footer">
+                <button
+                  type="button"
+                  className="mobile-nav-link dock-mobile-link"
                   onClick={() => {
-                    if (item.children) {
-                      onNavAction('sub', item.children[0].action);
-                    } else {
-                      onNavAction(item.id);
-                    }
+                    onToggleTheme();
                     setMobileOpen(false);
                   }}
                 >
-                  {item.label}
+                  {theme === 'dark' ? (
+                    <LuSun size={18} strokeWidth={1.8} aria-hidden="true" />
+                  ) : (
+                    <LuMoon size={18} strokeWidth={1.8} aria-hidden="true" />
+                  )}
+                  <span>{theme === 'dark' ? 'Light Mode' : 'Dark Mode'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  className="mobile-nav-link dock-mobile-link"
+                  onClick={() => {
+                    if (user) onOpenProfile();
+                    else onOpenAuth();
+                    setMobileOpen(false);
+                  }}
+                >
+                  <LuUser size={18} strokeWidth={1.8} aria-hidden="true" />
+                  <span>{user ? `${user.name.split(' ')[0]} (Profile)` : 'Sign In / Register'}</span>
                 </button>
               </div>
-            ))}
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8, borderTop: '1px solid var(--border)' }}>
-              <button
-                type="button"
-                className="mobile-nav-link"
-                onClick={() => {
-                  onToggleTheme();
-                  setMobileOpen(false);
-                }}
-              >
-                {theme === 'dark' ? '☀️ Light Mode' : '🌙 Dark Mode'}
-              </button>
-              {user && (user.role === 'restaurant' || user.role === 'delivery') ? (
-                <button
-                  type="button"
-                  className="mobile-nav-link"
-                  onClick={() => {
-                    onOpenRoleDashboard();
-                    setMobileOpen(false);
-                  }}
-                >
-                  {user.role === 'restaurant' ? '🏪 Kitchen' : '🛵 Rider'}
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="mobile-nav-link"
-                  onClick={() => {
-                    onOpenPartner();
-                    setMobileOpen(false);
-                  }}
-                >
-                  🏪 Partners
-                </button>
-              )}
             </div>
           </div>
-        </div>
-      )}
-    </header>
-    <nav className="mobile-bottom-nav" aria-label="Mobile Quick Navigation">
-      <button
-        type="button"
-        className="mobile-bottom-btn"
-        onClick={() => {
-          onNavAction('home');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-        }}
-      >
-        <MdHome size={20} aria-hidden="true" />
-        <span>Home</span>
-      </button>
-      <button
-        type="button"
-        className="mobile-bottom-btn"
-        onClick={() => (user ? onOpenProfile() : onOpenAuth())}
-      >
-        <MdPerson size={20} aria-hidden="true" />
-        <span>{user ? 'Profile' : 'Sign In'}</span>
-      </button>
-      {(!user || user.role === 'customer') && (
+        )}
+      </header>
+
+      <nav className="mobile-bottom-nav" aria-label="Mobile Quick Navigation">
         <button
           type="button"
-          className="mobile-bottom-btn mobile-bottom-cart"
-          onClick={onOpenCart}
-          aria-label="Cart"
+          className="mobile-bottom-btn"
+          onClick={() => {
+            setActiveNav('home');
+            onNavAction('home');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
         >
-          <FaShoppingCart size={18} aria-hidden="true" />
-          <span>Cart</span>
-          {cartCount > 0 && <span className="mobile-bottom-badge">{cartCount}</span>}
+          <MdHome size={20} aria-hidden="true" />
+          <span>Home</span>
         </button>
-      )}
-    </nav>
+        <button
+          type="button"
+          className="mobile-bottom-btn"
+          onClick={() => (user ? onOpenProfile() : onOpenAuth())}
+        >
+          <MdPerson size={20} aria-hidden="true" />
+          <span>{user ? 'Profile' : 'Sign In'}</span>
+        </button>
+        {(!user || user.role === 'customer') && (
+          <button
+            type="button"
+            className="mobile-bottom-btn mobile-bottom-cart"
+            onClick={onOpenCart}
+            aria-label="Cart"
+          >
+            <LuShoppingCart size={18} strokeWidth={1.8} aria-hidden="true" />
+            <span>Cart</span>
+            {cartCount > 0 && <span className="mobile-bottom-badge">{cartCount}</span>}
+          </button>
+        )}
+      </nav>
     </>
   );
 }
