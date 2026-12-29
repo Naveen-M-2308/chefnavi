@@ -57,7 +57,6 @@ export default function Navbar({
   const [openDropdown, setOpenDropdown] = useState(null);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
-  const [hoveredId, setHoveredId] = useState(null);
 
   const headerRef = useRef(null);
   const gsapRef = useRef(null);
@@ -68,7 +67,6 @@ export default function Navbar({
   const mobileCloseRef = useRef(null);
   const mobileTriggerRef = useRef(null);
   const iconRefs = useRef({});
-  const tooltipRefs = useRef({});
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -138,40 +136,25 @@ export default function Navbar({
       const gsap = gsapRef.current;
       if (gsap) {
         gsap.killTweensOf(Object.values(iconRefs.current));
-        gsap.killTweensOf(Object.values(tooltipRefs.current));
       }
     };
   }, []);
 
   function animateIconIn(id) {
-    setHoveredId(id);
     const gsap = gsapRef.current;
     const iconEl = iconRefs.current[id];
-    const tipEl = tooltipRefs.current[id];
     if (!gsap || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     if (iconEl) {
       gsap.to(iconEl, { y: -3, scale: 1.1, duration: 0.2, ease: 'power2.out', overwrite: 'auto' });
     }
-    if (tipEl) {
-      gsap.fromTo(
-        tipEl,
-        { opacity: 0, y: -4 },
-        { opacity: 1, y: 0, duration: 0.2, ease: 'power2.out', overwrite: 'auto' }
-      );
-    }
   }
 
   function animateIconOut(id) {
-    setHoveredId((prev) => (prev === id ? null : prev));
     const gsap = gsapRef.current;
     const iconEl = iconRefs.current[id];
-    const tipEl = tooltipRefs.current[id];
     if (!gsap || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     if (iconEl) {
       gsap.to(iconEl, { y: 0, scale: 1, duration: 0.2, ease: 'power2.out', overwrite: 'auto' });
-    }
-    if (tipEl) {
-      gsap.to(tipEl, { opacity: 0, y: -4, duration: 0.16, ease: 'power2.out', overwrite: 'auto' });
     }
   }
 
@@ -271,7 +254,6 @@ export default function Navbar({
               const isActive = activeNav === item.id;
               const hasMenu = Boolean(item.children || item.isPartners);
               const isOpen = openDropdown === item.id;
-              const tipVisible = hoveredId === item.id;
 
               return (
                 <div
@@ -300,16 +282,6 @@ export default function Navbar({
                       <IconComp size={22} strokeWidth={1.8} aria-hidden="true" />
                     </span>
                   </button>
-
-                  <span
-                    ref={(el) => {
-                      tooltipRefs.current[item.id] = el;
-                    }}
-                    className={`dock-tooltip ${tipVisible ? 'visible' : ''}`}
-                    role="tooltip"
-                  >
-                    {item.tooltip}
-                  </span>
 
                   {item.children && (
                     <div className="dock-dropdown" role="menu">
