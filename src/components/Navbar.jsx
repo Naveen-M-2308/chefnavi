@@ -67,6 +67,7 @@ export default function Navbar({
   const mobileCloseRef = useRef(null);
   const mobileTriggerRef = useRef(null);
   const iconRefs = useRef({});
+  const tooltipRefs = useRef({});
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -136,6 +137,7 @@ export default function Navbar({
       const gsap = gsapRef.current;
       if (gsap) {
         gsap.killTweensOf(Object.values(iconRefs.current));
+        gsap.killTweensOf(Object.values(tooltipRefs.current));
       }
     };
   }, []);
@@ -145,7 +147,7 @@ export default function Navbar({
     const iconEl = iconRefs.current[id];
     if (!gsap || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     if (iconEl) {
-      gsap.to(iconEl, { y: -3, scale: 1.1, duration: 0.2, ease: 'power2.out', overwrite: 'auto' });
+      gsap.to(iconEl, { y: -2, scale: 1.04, duration: 0.18, ease: 'power2.out', overwrite: 'auto' });
     }
   }
 
@@ -154,7 +156,7 @@ export default function Navbar({
     const iconEl = iconRefs.current[id];
     if (!gsap || window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
     if (iconEl) {
-      gsap.to(iconEl, { y: 0, scale: 1, duration: 0.2, ease: 'power2.out', overwrite: 'auto' });
+      gsap.to(iconEl, { y: 0, scale: 1, duration: 0.18, ease: 'power2.out', overwrite: 'auto' });
     }
   }
 
@@ -247,10 +249,9 @@ export default function Navbar({
             </a>
           </div>
 
-          {/* CENTER: Icon-Only Navigation with GSAP Tooltips */}
+          {/* CENTER: Text Navigation */}
           <nav className="dock-center-nav" aria-label="Primary Navigation">
             {NAV_ITEMS.map((item) => {
-              const IconComp = item.Icon;
               const isActive = activeNav === item.id;
               const hasMenu = Boolean(item.children || item.isPartners);
               const isOpen = openDropdown === item.id;
@@ -268,7 +269,6 @@ export default function Navbar({
                     onClick={() => handleItemClick(item)}
                     onFocus={() => animateIconIn(item.id)}
                     onBlur={() => animateIconOut(item.id)}
-                    aria-label={item.tooltip}
                     aria-current={isActive ? 'page' : undefined}
                     aria-expanded={hasMenu ? isOpen : undefined}
                     aria-haspopup={hasMenu ? 'menu' : undefined}
@@ -279,7 +279,8 @@ export default function Navbar({
                       }}
                       className="dock-nav-icon-wrap"
                     >
-                      <IconComp size={22} strokeWidth={1.8} aria-hidden="true" />
+                      {item.label}
+                      {hasMenu && <span className="dock-caret" aria-hidden="true">▾</span>}
                     </span>
                   </button>
 

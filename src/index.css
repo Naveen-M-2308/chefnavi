@@ -2817,13 +2817,24 @@ html.dark .legal-section-block code {
   justify-content: center;
   min-width: 44px;
   min-height: 44px;
-  padding: 8px 10px;
+  padding: 8px 12px;
   background: transparent;
   border: none;
   border-radius: 12px;
-  color: rgba(248, 250, 252, 0.86);
+  color: rgba(248, 250, 252, 0.88);
+  font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 13px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
   cursor: pointer;
   transition: color 180ms ease, background-color 180ms ease;
+}
+
+.chefnavi-action-dock-header .dock-caret {
+  font-size: 10px;
+  opacity: 0.72;
+  margin-left: 4px;
 }
 
 .chefnavi-action-dock-header .dock-nav-btn::after {
@@ -3100,13 +3111,17 @@ html.dark .legal-section-block code {
   border-top: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-@media (max-width: 1120px) {
+@media (max-width: 1180px) {
   .chefnavi-action-dock-header .dock-shell {
     padding: 10px 18px;
     gap: 12px;
   }
   .chefnavi-action-dock-header .dock-center-nav {
-    gap: 6px;
+    gap: 4px;
+  }
+  .chefnavi-action-dock-header .dock-nav-btn {
+    padding: 6px 8px;
+    font-size: 12.5px;
   }
   .chefnavi-action-dock-header .dock-action-panel {
     gap: 8px;
@@ -3114,7 +3129,7 @@ html.dark .legal-section-block code {
   }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 960px) {
   .chefnavi-action-dock-header .dock-shell {
     min-height: 64px;
     padding: 8px 10px;
